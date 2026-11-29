@@ -1,0 +1,183 @@
+"use client";
+
+import CityDisclaimer from "@/components/city-disclaimer";
+import { forceLink, forceManyBody, forceSimulation, forceX, forceY } from "d3-force";
+import { Crosshair, Download, Layers3, List, Menu, Minus, Plus, Search, X } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
+
+type IUCR = { iucr: string; primary_description: string; secondary_description: string; index_code: string; active: boolean };
+type Observation = { iucr: string; fbi_code: string; year: number; records: number };
+type Node = { id: string; kind: "family" | "iucr" | "chicago_fbi"; label: string; x: number; y: number; color: string; record?: IUCR; total?: number };
+type Link = { source: string; target: string; kind: "hierarchy" | "observed"; count?: number };
+type Layout = "Organic" | "Taxonomy tree" | "Radial atlas" | "Bipartite" | "Ambiguity";
+const PALETTE = ["#c4f96b", "#54e3da", "#a78bfa", "#ffb86b", "#6ea8fe", "#f57ca0", "#f1dc72", "#76d2a4"];
+const colorFor = (s: string) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0; return PALETTE[Math.abs(h) % PALETTE.length]; };
+const layoutOptions: Layout[] = ["Organic", "Taxonomy tree", "Radial atlas", "Bipartite", "Ambiguity"];
+
+export default function Atlas() {
+  const [catalog, setCatalog] = useState<IUCR[]>([]);
+  const [observations, setObservations] = useState<Observation[]>([]);
+  const [sourceDate, setSourceDate] = useState("");
+  const [selected, setSelected] = useState<Node | null>(null);
+  const [query, setQuery] = useState("");
+  const [familyFilter, setFamilyFilter] = useState("All families");
+  const [layout, setLayout] = useState<Layout>("Organic");
+  const [activeOnly, setActiveOnly] = useState(false);
+  const [mappedOnly, setMappedOnly] = useState(false);
+  const [showHierarchy, setShowHierarchy] = useState(true);
+  const [showObserved, setShowObserved] = useState(true);
+  const [labelDensity, setLabelDensity] = useState(38);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [drag, setDrag] = useState<{ x: number; y: number; px: number; py: number } | null>(null);
+  const [leftOpen, setLeftOpen] = useState(false);
+  const [rightOpen, setRightOpen] = useState(false);
+  const [tableOpen, setTableOpen] = useState(false);
+
+  useEffect(() => {
+    Promise.all([fetch("/data/iucr.json").then(r => r.json()), fetch("/data/observations.json").then(r => r.json()), fetch("/data/manifest.json").then(r => r.json())])
+      .then(([codes, obs, manifest]) => { setCatalog(codes); setObservations(obs); setSourceDate(manifest.retrieved_at); })
+      .catch(() => {});
+  }, []);
+
+  const families = useMemo(() => [...new Set(catalog.map(d => d.primary_description))].sort(), [catalog]);
+  const observedCounts = useMemo(() => {
+    const pairs = new Map<string, number>();
+    for (const row of observations) pairs.set(`${row.iucr}|${row.fbi_code}`, (pairs.get(`${row.iucr}|${row.fbi_code}`) ?? 0) + row.records);
+    return pairs;
+  }, [observations]);
+  const nodesAndLinks = useMemo(() => {
+    if (!catalog.length) return { nodes: [] as Node[], links: [] as Link[] };
+    const source = catalog.filter(d => (!activeOnly || d.active) && (familyFilter === "All families" || d.primary_description === familyFilter)
+      && (!mappedOnly || [...observedCounts.keys()].some(k => k.startsWith(`${d.iucr}|`))));
+    const groups = new Map<string, IUCR[]>();
+    source.forEach(d => groups.set(d.primary_description, [...(groups.get(d.primary_description) ?? []), d]));
+    const visiblePairs = new Map<string, number>();
+    const fbiSet = new Set<string>();
+    for (const [key, count] of observedCounts) {
+      const [iucr, fbi] = key.split("|");
+      if (source.some(d => d.iucr === iucr)) { visiblePairs.set(key, count); fbiSet.add(fbi); }
+    }
+    const familiesVisible = [...groups.keys()];
+    const nodes: Node[] = [];
+    const targets = new Map<string, { x: number; y: number }>();
+    const W = 1040, H = 700;
+    const fbiList = [...fbiSet].sort();
+    const familyIndex = new Map(familiesVisible.map((f, i) => [f, i]));
+    const familyXY = (i: number) => {
+      if (layout === "Taxonomy tree") return { x: 115 + ((i / Math.max(1, familiesVisible.length - 1)) * 620), y: 110 + (i % 2) * 40 };
+      if (layout === "Radial atlas") { const a = (i / familiesVisible.length) * Math.PI * 2 - Math.PI / 2; return { x: 465 + Math.cos(a) * 210, y: 350 + Math.sin(a) * 210 }; }
+      if (layout === "Bipartite") return { x: 105, y: 82 + (i / Math.max(1, familiesVisible.length - 1)) * 520 };
+      if (layout === "Ambiguity") return { x: 255 + (i % 5) * 102, y: 115 + Math.floor(i / 5) * 122 };
+      const cols = Math.max(1, Math.ceil(Math.sqrt(familiesVisible.length * 1.55)));
+      return { x: 130 + (i % cols) * 185 + Math.sin(i * 3) * 22, y: 110 + Math.floor(i / cols) * 145 + Math.cos(i * 4) * 14 };
+    };
+    for (const [i, family] of familiesVisible.entries()) {
+      const center = familyXY(i);
+      const fid = `family:${family}`;
+      nodes.push({ id: fid, kind: "family", label: family, ...center, color: colorFor(family), total: (groups.get(family) ?? []).length }); targets.set(fid, center);
+      const children = groups.get(family) ?? [];
+      children.forEach((entry, j) => {
+        let x: number, y: number;
+        if (layout === "Bipartite") { x = 290 + (j % 5) * 22; y = 75 + ((j * 79 + i * 23) % 545); }
+        else if (layout === "Taxonomy tree") { x = center.x + (j / Math.max(1, children.length - 1)) * 240; y = 220 + (i % 2) * 210 + (j % 3) * 17; }
+        else if (layout === "Radial atlas") { const a = j * 2.399 + i; const radius = 34 + Math.sqrt(j) * 7; x = center.x + Math.cos(a) * radius; y = center.y + Math.sin(a) * radius; }
+        else if (layout === "Ambiguity") { x = center.x + ((j % 3) - 1) * 28; y = center.y + ((j % 5) - 2) * 24; }
+        else { const a = j * 2.399 + i * 0.8; const radius = 32 + Math.sqrt(j) * 8; x = center.x + Math.cos(a) * radius; y = center.y + Math.sin(a) * radius; }
+        x = Math.max(28, Math.min(W - 28, x)); y = Math.max(30, Math.min(H - 35, y));
+        const id = `iucr:${entry.iucr}`; nodes.push({ id, kind: "iucr", label: entry.iucr, x, y, color: colorFor(family), record: entry }); targets.set(id, { x, y });
+      });
+    }
+    fbiList.forEach((fbi, i) => {
+      const x = layout === "Radial atlas" ? 850 : 845;
+      const y = 92 + (i / Math.max(1, fbiList.length - 1)) * 510;
+      const id = `fbi:${fbi}`; nodes.push({ id, kind: "chicago_fbi", label: fbi, x, y, color: "#54e3da", total: [...visiblePairs].filter(([k]) => k.endsWith(`|${fbi}`)).reduce((a, [,v]) => a + v, 0) }); targets.set(id, { x, y });
+    });
+    const links: Link[] = [];
+    if (showHierarchy) for (const node of nodes) if (node.kind === "iucr") links.push({ source: `family:${node.record!.primary_description}`, target: node.id, kind: "hierarchy" });
+    if (showObserved) for (const [key, count] of visiblePairs) { const [iucr, fbi] = key.split("|"); links.push({ source: `iucr:${iucr}`, target: `fbi:${fbi}`, kind: "observed", count }); }
+    const simNodes = nodes.map(n => ({ ...n, tx: n.x, ty: n.y }));
+    const simLinks = links.map(l => ({ source: l.source, target: l.target }));
+    const simulation = forceSimulation(simNodes).force("links", forceLink(simLinks).id((d: any) => d.id).distance((d: any) => d.source.kind === "family" ? 46 : 100).strength(.24))
+      .force("charge", forceManyBody().strength(-9)).force("x", forceX((d: any) => d.tx).strength(.12)).force("y", forceY((d: any) => d.ty).strength(.12)).stop();
+    for (let i = 0; i < 100; i++) simulation.tick();
+    const positioned = nodes.map(n => { const v: any = simNodes.find(x => x.id === n.id); return { ...n, x: Math.max(20, Math.min(W - 20, v.x)), y: Math.max(20, Math.min(H - 20, v.y)) }; });
+    return { nodes: positioned, links };
+  }, [catalog, observedCounts, familyFilter, activeOnly, mappedOnly, layout, showHierarchy, showObserved]);
+
+  const displayed = useMemo(() => {
+    if (!query.trim()) return nodesAndLinks;
+    const q = query.toLowerCase();
+    const ids = new Set(nodesAndLinks.nodes.filter(n => `${n.label} ${n.record?.primary_description ?? ""} ${n.record?.secondary_description ?? ""}`.toLowerCase().includes(q)).map(n => n.id));
+    const related = new Set(ids);
+    nodesAndLinks.links.forEach(l => { if (ids.has(l.source)) related.add(l.target); if (ids.has(l.target)) related.add(l.source); });
+    return { nodes: nodesAndLinks.nodes.filter(n => related.has(n.id)), links: nodesAndLinks.links.filter(l => related.has(l.source) && related.has(l.target)) };
+  }, [nodesAndLinks, query]);
+  const selectedPairCount = selected?.kind === "iucr" ? [...observedCounts.keys()].filter(k => k.startsWith(`${selected.label}|`)).length : 0;
+  const selectedObserved = selected?.kind === "iucr" ? observations.filter(o => o.iucr === selected.label).reduce((n, o) => n + o.records, 0) : 0;
+  const searchNodes = query.trim() ? displayed.nodes.slice(0, 8) : [];
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); document.getElementById("atlas-search")?.focus(); } if (e.key === "Escape") { setSelected(null); setQuery(""); setRightOpen(false); } };
+    window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  function exportData() {
+    const payload = { generated_at: new Date().toISOString(), provenance: "Chicago Data Portal; see data/manifest.json", nodes: displayed.nodes.map(n => ({ id: n.id, kind: n.kind, label: n.label })), relationships: displayed.links.map(l => ({ ...l, semantics: l.kind === "observed" ? "Chicago crime records share these codes; this is not an equivalence assertion." : "Catalog primary-description membership." })) };
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" })); a.download = "crime-taxonomy-atlas.json"; a.click(); URL.revokeObjectURL(a.href);
+  }
+
+  const nodeMap = new Map(displayed.nodes.map(n => [n.id, n]));
+  const layoutSelection = (next: Layout) => { setLayout(next); setPan({ x: 0, y: 0 }); };
+  const canvasMouseDown = (e: React.MouseEvent<SVGSVGElement>) => { if (e.target === e.currentTarget) setDrag({ x: e.clientX, y: e.clientY, px: pan.x, py: pan.y }); };
+  const canvasMouseMove = (e: React.MouseEvent<SVGSVGElement>) => { if (drag) setPan({ x: drag.px + e.clientX - drag.x, y: drag.py + e.clientY - drag.y }); };
+  const openSelection = (node: Node) => { setSelected(node); setRightOpen(true); };
+
+  return <main className="app">
+    <header className="topbar">
+      <button className="mobile-menu" aria-label="Open graph controls" onClick={() => setLeftOpen(!leftOpen)}><Menu size={17}/></button>
+      <div className="brand"><div className="brandmark"/><div><strong>Crime Taxonomy</strong><small>Classification atlas</small></div></div>
+      <nav className="nav" aria-label="Primary navigation"><Link className="active" href="/">Atlas</Link><Link href="/explore">Explore</Link><Link href="/crosswalk">Crosswalk</Link><Link href="/ambiguities">Ambiguity</Link></nav>
+      <div className="top-actions"><span className="source-badge">● &nbsp; PUBLIC SOURCE DATA</span><div className="searchbox"><Search size={13}/><input id="atlas-search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search classifications" aria-label="Search classifications"/><span className="kbd">⌘K</span></div></div>
+    </header>
+    <section className="workspace">
+      <aside className={`side left ${leftOpen?"open":""}`}>
+        <p className="section-label">Atlas controls</p>
+        <div className="control-group"><div className="control-title">Layout <span className="tiny">{layout}</span></div>{layoutOptions.map((item,i)=><button key={item} className={`option ${layout===item?"selected":""}`} onClick={()=>layoutSelection(item)}><span className="dot" style={{background:layout===item?"var(--lime)":"#555d68"}}/>{item}</button>)}</div>
+        <div className="control-group"><div className="control-title">Classification family</div><select aria-label="Classification family" value={familyFilter} onChange={e=>setFamilyFilter(e.target.value)} style={{width:"100%",background:"#171a20",color:"#bac0c9",border:"1px solid #30343d",borderRadius:3,padding:"7px 6px",fontSize:10}}><option>All families</option>{families.map(f=><option key={f}>{f}</option>)}</select></div>
+        <div className="control-group"><div className="control-title">Display</div><label className="checkrow"><input type="checkbox" checked={activeOnly} onChange={e=>setActiveOnly(e.target.checked)}/> Active IUCR codes</label><label className="checkrow"><input type="checkbox" checked={mappedOnly} onChange={e=>setMappedOnly(e.target.checked)}/> With observations only</label><label className="checkrow"><input type="checkbox" checked={showHierarchy} onChange={e=>setShowHierarchy(e.target.checked)}/> Catalog hierarchy</label><label className="checkrow"><input type="checkbox" checked={showObserved} onChange={e=>setShowObserved(e.target.checked)}/> Observed associations</label></div>
+        <div className="control-group"><div className="control-title">Label density <span className="tiny">{labelDensity}%</span></div><input className="range" type="range" min="0" max="100" value={labelDensity} onChange={e=>setLabelDensity(+e.target.value)}/><div className="range-labels"><span>Less</span><span>More</span></div></div>
+        <button className="option" onClick={exportData}><Download size={13}/> Export graph JSON</button>
+      </aside>
+      <section className="graph-stage" aria-label="Interactive classification graph">
+        <div className="graph-head"><div className="eyebrow">Classification universe · Chicago</div><h1 className="graph-title">The classification atlas</h1><div className="graph-sub">Explore {catalog.length || "…"} IUCR codes and observed links to Chicago-published FBI codes.</div></div>
+        {catalog.length===0?<div className="no-data">Loading official source snapshot…</div>:null}
+        <svg className="graph-canvas" viewBox="0 0 1040 700" role="img" aria-label="Interactive graph of Chicago IUCR classifications and observed Chicago-published FBI code associations" onMouseDown={canvasMouseDown} onMouseMove={canvasMouseMove} onMouseUp={()=>setDrag(null)} onMouseLeave={()=>setDrag(null)} onWheel={e=>{e.preventDefault();setZoom(z=>Math.min(2.4,Math.max(.55,z*(e.deltaY<0?1.08:.92))))}} style={{touchAction:"none"}}>
+          <g transform={`translate(${pan.x} ${pan.y}) translate(520 350) scale(${zoom}) translate(-520 -350)`}>
+            {displayed.links.map((l,i)=>{const a=nodeMap.get(l.source),b=nodeMap.get(l.target);if(!a||!b)return null;const isObserved=l.kind==="observed";const active=selected&&(selected.id===a.id||selected.id===b.id);return <path key={`${l.source}-${l.target}-${i}`} d={`M${a.x},${a.y} Q${(a.x+b.x)/2},${(a.y+b.y)/2+(isObserved?-14:5)} ${b.x},${b.y}`} fill="none" stroke={isObserved?"#54e3da":"#535b66"} strokeWidth={active?1.5:isObserved?.8:.55} strokeDasharray={isObserved?"3 4":undefined} opacity={selected?(active?.78:.055):(isObserved?.18:.24)} />;})}
+            {displayed.nodes.map(n=>{const isSelected=selected?.id===n.id;const isFamily=n.kind==="family",isFbi=n.kind==="chicago_fbi";const size=isFamily?5.8:isFbi?4.6:2.7;const near=selected&&(selected.id===n.id||displayed.links.some(l=>(l.source===selected.id&&l.target===n.id)||(l.target===selected.id&&l.source===n.id)));const match=query.trim()&&(`${n.label} ${n.record?.secondary_description??""}`.toLowerCase().includes(query.toLowerCase()));const showLabel=isFamily||isFbi||isSelected||match||(labelDensity>60&&n.kind==="iucr"&&parseInt(n.label.slice(-1),10)===0);return <g key={n.id} onClick={e=>{e.stopPropagation();openSelection(n)}} onDoubleClick={e=>{e.stopPropagation();setSelected(n);setPan({x:520-n.x,y:350-n.y});setZoom(1.5)}} tabIndex={0} role="button" aria-label={`${n.kind===`iucr`?`IUCR ${n.label}: ${n.record?.secondary_description}`:n.label}`} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();openSelection(n)}}} style={{cursor:"pointer",opacity:selected?(near?1:.2):query?(showLabel?1:.24):1}}>
+              {isSelected&&<circle cx={n.x} cy={n.y} r={size+6} fill="none" stroke="#c4f96b" strokeWidth="1" opacity=".8"/>}
+              <circle cx={n.x} cy={n.y} r={size} fill={n.kind==="iucr"&&!n.record?.active?"#171a20":n.color} stroke={n.kind==="chicago_fbi"?"#54e3da":n.kind==="iucr"&&!n.record?.active?"#65707c":n.color} strokeWidth={isFamily?1.3:1} opacity={isFamily?.95:isFbi?.78:.88}/>
+              {showLabel&&<text x={n.x+(isFamily?10:8)} y={n.y+3} fill={isSelected?"#f0f2f5":isFamily?"#d5d9df":isFbi?"#9da6b2":"#aeb5be"} fontSize={isFamily?9:isFbi?8:7} fontFamily={n.kind==="iucr"?"monospace":"Arial"}>{isFamily?n.label:n.kind==="iucr"?`${n.label}  ${n.record?.secondary_description}`:`${n.label} · Chicago FBI`}</text>}
+            </g>})}
+          </g>
+        </svg>
+        {tableOpen&&<div className="atlas-table-overlay"><div className="table-heading"><div><div className="eyebrow">Accessible classification list</div><div className="table-sub">Current Chicago IUCR catalog · {displayed.nodes.filter(n=>n.kind==="iucr").length} shown</div></div><button className="close-button" aria-label="Close classification table" onClick={()=>setTableOpen(false)}><X size={16}/></button></div><table><thead><tr><th scope="col">IUCR</th><th scope="col">Primary description</th><th scope="col">Secondary description</th><th scope="col">Index</th><th scope="col">Status</th></tr></thead><tbody>{displayed.nodes.filter(n=>n.kind==="iucr").map(n=><tr key={n.id} tabIndex={0} onClick={()=>openSelection(n)} onKeyDown={e=>{if(e.key==="Enter")openSelection(n)}}><td className="mono">{n.label}</td><td>{n.record?.primary_description}</td><td>{n.record?.secondary_description}</td><td>{n.record?.index_code}</td><td>{n.record?.active?"Active":"Inactive"}</td></tr>)}</tbody></table></div>}
+        <div className="graph-legend"><span className="legend-item"><span className="swatch" style={{background:"var(--lime)"}}/> IUCR code</span><span className="legend-item"><span className="swatch" style={{background:"var(--cyan)"}}/> Chicago FBI field</span><span className="legend-item"><span className="legend-line"/> Catalog family</span><span className="legend-item"><span className="legend-dash"/> Observed in records</span></div>
+        <div className="graph-tools"><button className="toolbtn" title="Zoom in" aria-label="Zoom in" onClick={()=>setZoom(z=>Math.min(2.4,z*1.15))}><Plus size={15}/></button><button className="toolbtn" title="Zoom out" aria-label="Zoom out" onClick={()=>setZoom(z=>Math.max(.55,z/1.15))}><Minus size={15}/></button><button className="toolbtn" title="Fit graph" aria-label="Fit graph" onClick={()=>{setZoom(.86);setPan({x:0,y:0})}}><Crosshair size={14}/></button><button className={`toolbtn ${tableOpen?"on":""}`} title="Browse classifications as a table" aria-label="Browse classifications as a table" aria-pressed={tableOpen} onClick={()=>setTableOpen(!tableOpen)}><List size={14}/></button><button className="toolbtn" title="Export graph" aria-label="Export graph" onClick={exportData}><Download size={14}/></button><button className="toolbtn" title="Show selection details" aria-label="Show selection details" onClick={()=>setRightOpen(!rightOpen)}><Layers3 size={14}/></button></div>
+      </section>
+      <aside className={`side right ${rightOpen?"open":""}`}>
+        <div className="selection-header"><p className="section-label" style={{margin:0}}>Classification inspector</p><button className="close-button" aria-label="Close inspector" onClick={()=>{setRightOpen(false);setSelected(null)}}><X size={15}/></button></div>
+        {!selected?<div className="empty-inspector"><div className="empty-glyph"><Crosshair size={17}/></div><h2>Select a classification</h2><p>Choose any node to inspect its code, taxonomy placement and source evidence.</p></div>:<div style={{paddingTop:22}}>
+          <div className="node-kind">{selected.kind==="iucr"?"Chicago IUCR classification":selected.kind==="chicago_fbi"?"Chicago-published FBI field":"IUCR primary description"}</div><div className="node-code" style={{color:selected.color}}>{selected.kind==="family"?"FAMILY":selected.label}</div><div className="node-label">{selected.kind==="iucr"?selected.record?.secondary_description:selected.label}</div>
+          {selected.kind==="iucr"&&selected.record&&<><div className="meta-row"><span>Primary description</span><b>{selected.record.primary_description}</b></div><div className="meta-row"><span>Index classification</span><b>{selected.record.index_code==="I"?"Index":"Non-index"}</b></div><div className="meta-row"><span>Catalog status</span><b>{selected.record.active?"Active":"Inactive"}</b></div><div className="meta-row"><span>Observed records</span><b>{selectedObserved.toLocaleString()}</b></div><div className="meta-row"><span>Associated code pairs</span><b>{selectedPairCount}</b></div><div className="evidence-box"><b>Observed association</b><p>Grouped counts from Chicago crime records share this IUCR and a Chicago-published FBI code. This is empirical co-occurrence, not a verified equivalence between classification systems.</p></div></>}
+          {selected.kind==="chicago_fbi"&&<><div className="meta-row"><span>Record count</span><b>{(selected.total??0).toLocaleString()}</b></div><div className="evidence-box"><b>Namespace note</b><p>Chicago&apos;s published FBI field is kept separate from FBI UCR/SRS and NIBRS. Code resemblance alone does not establish matching definitions.</p></div></>}
+          {selected.kind==="family"&&<><div className="meta-row"><span>IUCR codes</span><b>{selected.total}</b></div><div className="evidence-box"><b>Catalog relationship</b><p>IUCR records are grouped by the primary description published in the current Chicago catalog.</p></div></>}
+          <a className="external" href="https://data.cityofchicago.org/d/c7ck-438e" target="_blank" rel="noreferrer">View Chicago source ↗</a>
+        </div>}
+      </aside>
+    </section>
+    <footer className="footer"><span>CLASSIFICATIONS <b>{catalog.length||"—"}</b></span><span>OBSERVED GROUPS <b>{observations.length||"—"}</b></span><span>FBI CODE VALUES <b>{new Set(observations.map(o=>o.fbi_code)).size||"—"}</b></span><span className="right-note">Source snapshot · {sourceDate?new Date(sourceDate).toLocaleDateString("en-US",{year:"numeric",month:"short",day:"numeric"}):"loading"}</span><CityDisclaimer /></footer>
+  </main>;
+}

@@ -1,0 +1,609 @@
+"use client";
+
+import CityDisclaimer from "@/components/city-disclaimer";
+import { ArrowLeft, Download, Search } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
+
+type IUCR = {
+  iucr: string;
+  primary_description: string;
+  secondary_description: string;
+  index_code: string;
+  active: boolean;
+};
+type Observation = {
+  iucr: string;
+  fbi_code: string;
+  year: number;
+  records: number;
+};
+type Props = { path: string[]; initialLeft?: string; initialRight?: string };
+const plural = new Intl.NumberFormat("en-US");
+
+export default function ResearchWorkspace({
+  path,
+  initialLeft,
+  initialRight,
+}: Props) {
+  const route = path[0] ?? "";
+  const codeParam = path[0] === "classification" ? path[1] : undefined;
+  const [catalog, setCatalog] = useState<IUCR[]>([]);
+  const [observations, setObservations] = useState<Observation[]>([]);
+  const [q, setQ] = useState("");
+  const [left, setLeft] = useState(initialLeft ?? "0110");
+  const [right, setRight] = useState(initialRight ?? "0130");
+
+  useEffect(() => {
+    Promise.all([
+      fetch("/data/iucr.json").then((r) => r.json()),
+      fetch("/data/observations.json").then((r) => r.json()),
+    ])
+      .then(([codes, obs]) => {
+        setCatalog(codes);
+        setObservations(obs);
+      })
+      .catch(() => {});
+  }, []);
+
+  const title =
+    route === "explore"
+      ? "Taxonomy browser"
+      : route === "crosswalk"
+        ? path[1] === "matrix"
+          ? "Observed association matrix"
+          : "Crosswalk laboratory"
+        : route === "ambiguities"
+          ? "Divergent observations"
+          : route === "compare"
+            ? "Classification comparison"
+            : route === "evidence"
+              ? "Evidence explorer"
+              : route === "changes"
+                ? "Taxonomy evolution"
+                : route === "sources"
+                  ? "Source registry"
+                  : route === "methodology"
+                    ? "Research methodology"
+                    : codeParam
+                      ? `IUCR ${codeParam}`
+                      : "Research workspace";
+  const catalogByCode = useMemo(
+    () => new Map(catalog.map((d) => [d.iucr, d])),
+    [catalog],
+  );
+  const pairCounts = useMemo(() => {
+    const pairs = new Map<string, number>();
+    observations.forEach((o) =>
+      pairs.set(
+        `${o.iucr}|${o.fbi_code}`,
+        (pairs.get(`${o.iucr}|${o.fbi_code}`) ?? 0) + o.records,
+      ),
+    );
+    return pairs;
+  }, [observations]);
+  const filteredCatalog = catalog.filter((d) =>
+    `${d.iucr} ${d.primary_description} ${d.secondary_description}`
+      .toLowerCase()
+      .includes(q.toLowerCase()),
+  );
+  const pairs = [...pairCounts]
+    .map(([key, count]) => {
+      const [iucr, fbi] = key.split("|");
+      return { iucr, fbi, count, code: catalogByCode.get(iucr) };
+    })
+    .filter((d) =>
+      `${d.iucr} ${d.fbi} ${d.code?.primary_description ?? ""} ${d.code?.secondary_description ?? ""}`
+        .toLowerCase()
+        .includes(q.toLowerCase()),
+    )
+    .sort((a, b) => b.count - a.count);
+  const code = catalogByCode.get(codeParam ?? "");
+  const associated = observations.filter((o) => o.iucr === codeParam);
+  const recordsFor = (candidate: string) =>
+    observations
+      .filter((o) => o.iucr === candidate)
+      .reduce((sum, o) => sum + o.records, 0);
+  const exportCsv = (
+    rows: { iucr: string; fbi: string; count: number }[],
+    name: string,
+  ) => {
+    const csv = [
+      "iucr,chicago_published_fbi_code,observed_records",
+      ...rows.map((r) => `${r.iucr},${r.fbi},${r.count}`),
+    ].join("\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <main className="research-page">
+      <header className="research-top">
+        <Link className="back-link" href="/">
+          <ArrowLeft size={14} /> Atlas
+        </Link>
+        <div className="brand compact">
+          <div className="brandmark" />
+          <div>
+            <strong>Crime Taxonomy</strong>
+            <small>Research workspace</small>
+          </div>
+        </div>
+        <nav>
+          <Link href="/explore">Explore</Link>
+          <Link href="/nibrs">NIBRS 2025.0</Link>
+          <Link href="/crosswalk">Crosswalk</Link>
+          <Link href="/ambiguities">Ambiguities</Link>
+          <Link href="/sources">Sources</Link>
+        </nav>
+      </header>
+      <div className="research-wrap">
+        <div className="eyebrow">
+          Chicago source records · research workspace
+        </div>
+        <h1>{title}</h1>
+        <p className="research-intro">
+          Browse the downloaded official catalog and grouped record
+          observations. Observed Chicago field associations are evidence of
+          co-occurrence, not verified equivalence mappings.
+        </p>
+
+        {route === "explore" && (
+          <>
+            <ResearchSearch value={q} onChange={setQ} />
+            <div className="research-meta">
+              {plural.format(filteredCatalog.length)} of{" "}
+              {plural.format(catalog.length)} current IUCR catalog entries
+            </div>
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>IUCR code</th>
+                    <th>Primary description</th>
+                    <th>Secondary description</th>
+                    <th>Index</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredCatalog.map((d) => (
+                    <tr key={d.iucr}>
+                      <td className="mono">
+                        <Link href={`/classification/${d.iucr}`}>{d.iucr}</Link>
+                      </td>
+                      <td>{d.primary_description}</td>
+                      <td>{d.secondary_description}</td>
+                      <td>{d.index_code}</td>
+                      <td>{d.active ? "Active" : "Inactive"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+
+        {(route === "crosswalk" ||
+          route === "ambiguities" ||
+          route === "evidence") && (
+          <>
+            <div className="research-actions">
+              <ResearchSearch value={q} onChange={setQ} />
+              <div style={{ display: "flex", gap: 8 }}>
+                {route === "crosswalk" && (
+                  <Link className="research-button" href="/crosswalk/matrix">
+                    Open sparse matrix view
+                  </Link>
+                )}
+                {route === "crosswalk" && path[1] === "matrix" && (
+                  <Link className="research-button" href="/crosswalk">
+                    Open flow inventory
+                  </Link>
+                )}
+                <button
+                  className="research-button"
+                  onClick={() => exportCsv(pairs, `${route}-observations.csv`)}
+                >
+                  <Download size={14} /> Export CSV
+                </button>
+              </div>
+            </div>
+            <div className="research-meta">
+              {plural.format(pairs.length)} observed IUCR / Chicago FBI code
+              pairs · {plural.format(observations.length)} IUCR/code/year groups
+            </div>
+            {route === "ambiguities" && (
+              <div className="notice">
+                <b>Scope of this view</b>
+                <span>
+                  Multiple Chicago-published FBI field values per IUCR are
+                  highlighted as divergent observations. The source data alone
+                  cannot label these as ambiguous, conflicting, or incorrect
+                  mappings.
+                </span>
+              </div>
+            )}
+            {route === "evidence" && (
+              <div className="notice">
+                <b>Evidence type: observed records</b>
+                <span>
+                  Each value is a grouped source-row count for one IUCR,
+                  Chicago-published FBI field, and reporting year. No
+                  incident-level records are displayed.
+                </span>
+              </div>
+            )}
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    {route === "evidence" ? (
+                      <>
+                        <th>IUCR</th>
+                        <th>Catalog label</th>
+                        <th>Chicago FBI field</th>
+                        <th>Year</th>
+                        <th>Grouped records</th>
+                      </>
+                    ) : (
+                      <>
+                        <th>IUCR</th>
+                        <th>Catalog label</th>
+                        <th>Chicago FBI field</th>
+                        <th>Observed records</th>
+                        <th>Evidence semantics</th>
+                      </>
+                    )}
+                  </tr>
+                </thead>
+                <tbody>
+                  {route === "evidence"
+                    ? observations
+                        .filter((o) =>
+                          `${o.iucr} ${o.fbi_code} ${o.year} ${catalogByCode.get(o.iucr)?.secondary_description ?? ""}`
+                            .toLowerCase()
+                            .includes(q.toLowerCase()),
+                        )
+                        .slice(0, 2500)
+                        .map((o, i) => (
+                          <tr key={`${o.iucr}-${o.fbi_code}-${o.year}-${i}`}>
+                            <td className="mono">
+                              <Link href={`/classification/${o.iucr}`}>
+                                {o.iucr}
+                              </Link>
+                            </td>
+                            <td>
+                              {catalogByCode.get(o.iucr)?.primary_description} ·{" "}
+                              {catalogByCode.get(o.iucr)?.secondary_description}
+                            </td>
+                            <td className="mono">{o.fbi_code}</td>
+                            <td>{o.year}</td>
+                            <td>{plural.format(o.records)}</td>
+                          </tr>
+                        ))
+                    : pairs
+                        .slice(0, route === "ambiguities" ? 150 : 1000)
+                        .filter(
+                          (row) =>
+                            route !== "ambiguities" ||
+                            pairs.filter((p) => p.iucr === row.iucr).length > 1,
+                        )
+                        .map((row, i) => (
+                          <tr key={`${row.iucr}-${row.fbi}-${i}`}>
+                            <td className="mono">
+                              <Link href={`/classification/${row.iucr}`}>
+                                {row.iucr}
+                              </Link>
+                            </td>
+                            <td>
+                              {row.code?.primary_description} ·{" "}
+                              {row.code?.secondary_description}
+                            </td>
+                            <td className="mono">{row.fbi}</td>
+                            <td>{plural.format(row.count)}</td>
+                            <td>
+                              <span className="pill-observed">
+                                Observed association
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                </tbody>
+              </table>
+            </div>
+            {route === "crosswalk" && path[1] === "matrix" && (
+              <p className="research-note">
+                This table is a sparse matrix listing; blank cells are not
+                equivalence claims and are not rendered as zero-confidence
+                mappings.
+              </p>
+            )}
+          </>
+        )}
+
+        {route === "compare" && (
+          <>
+            <div className="compare-picks">
+              <label>
+                Classification A
+                <select value={left} onChange={(e) => setLeft(e.target.value)}>
+                  {catalog.map((d) => (
+                    <option key={d.iucr} value={d.iucr}>
+                      {d.iucr} · {d.secondary_description}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Classification B
+                <select
+                  value={right}
+                  onChange={(e) => setRight(e.target.value)}
+                >
+                  {catalog.map((d) => (
+                    <option key={d.iucr} value={d.iucr}>
+                      {d.iucr} · {d.secondary_description}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="compare-grid">
+              {[left, right].map((value, i) => {
+                const d = catalogByCode.get(value);
+                return (
+                  <section key={`${i}-${value}`}>
+                    <span className="node-kind">
+                      Chicago IUCR · {d?.active ? "Active" : "Inactive"}
+                    </span>
+                    <h2 className="mono">{value}</h2>
+                    <p>
+                      {d?.primary_description} — {d?.secondary_description}
+                    </p>
+                    <div className="meta-row">
+                      <span>Index class</span>
+                      <b>{d?.index_code === "I" ? "Index" : "Non-index"}</b>
+                    </div>
+                    <div className="meta-row">
+                      <span>Observed Chicago records</span>
+                      <b>{plural.format(recordsFor(value))}</b>
+                    </div>
+                    <Link
+                      className="external"
+                      href={`/classification/${value}`}
+                    >
+                      Open classification profile ↗
+                    </Link>
+                  </section>
+                );
+              })}
+            </div>
+            <p className="research-note">
+              This comparison presents source attributes side by side. It does
+              not infer equivalence, severity, or a legal relationship.
+            </p>
+            <button
+              className="research-button"
+              onClick={() => {
+                const params = new URLSearchParams({ left, right });
+                history.replaceState(null, "", `/compare?${params}`);
+              }}
+            >
+              Update shareable comparison URL
+            </button>
+          </>
+        )}
+
+        {route === "classification" && (
+          <>
+            {code ? (
+              <>
+                <span className="node-kind">
+                  Chicago IUCR classification ·{" "}
+                  {code.active ? "Active" : "Inactive"}
+                </span>
+                <h2 className="profile-code">{code.iucr}</h2>
+                <h2 className="profile-label">
+                  {code.primary_description}
+                  <br />
+                  <span>{code.secondary_description}</span>
+                </h2>
+                <div className="profile-metadata">
+                  <div className="meta-row">
+                    <span>Index classification</span>
+                    <b>{code.index_code === "I" ? "Index" : "Non-index"}</b>
+                  </div>
+                  <div className="meta-row">
+                    <span>Active in current catalog</span>
+                    <b>{code.active ? "Yes" : "No"}</b>
+                  </div>
+                  <div className="meta-row">
+                    <span>Observed grouped records</span>
+                    <b>{plural.format(recordsFor(code.iucr))}</b>
+                  </div>
+                </div>
+                <h3>Observed Chicago FBI field associations</h3>
+                <div className="table-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Field value</th>
+                        <th>Year</th>
+                        <th>Grouped records</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {associated.map((o, i) => (
+                        <tr key={`${o.fbi_code}-${o.year}-${i}`}>
+                          <td className="mono">{o.fbi_code}</td>
+                          <td>{o.year}</td>
+                          <td>{plural.format(o.records)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="notice">
+                  <b>Association, not equivalence</b>
+                  <span>
+                    The city record contains these codes together. This does not
+                    establish matching official definitions with FBI UCR/SRS or
+                    NIBRS.
+                  </span>
+                </div>
+              </>
+            ) : (
+              <p>
+                IUCR code not found in this source snapshot.{" "}
+                <Link href="/explore">Browse the catalog</Link>.
+              </p>
+            )}
+          </>
+        )}
+
+        {route === "changes" && (
+          <Unavailable
+            title="No comparable release history loaded"
+            detail="The current import contains a retrieved source snapshot, but a second versioned official release and documented effective dates are needed before changes can be described."
+          />
+        )}
+        {route === "sources" && (
+          <>
+            <SourceRecord
+              title="Chicago Police Department IUCR Codes"
+              url="https://data.cityofchicago.org/d/c7ck-438e"
+              note={`${catalog.length} catalog rows are included in the current normalized source snapshot.`}
+            />
+            <SourceRecord
+              title="Chicago Crimes — 2001 to Present"
+              url="https://data.cityofchicago.org/d/ijzp-q8t2"
+              note={`${observations.length} grouped observations are included. Only classification fields and counts were requested.`}
+            />
+            <SourceRecord
+              title="FBI NIBRS technical specifications"
+              url="https://le.fbi.gov/informational-tools/ucr/ucr-technical-specifications-user-manuals-and-data-tools"
+              note="Separate official 2025.0 release imported with 81 offense codes and 79 available definitions. Browse NIBRS for code-level detail."
+            />
+            <SourceRecord
+              title="FBI UCR program"
+              url="https://www.fbi.gov/how-we-can-help-you/more-fbi-services-and-information/ucr"
+              note="Official program source registered; SRS classifications and historical relationships are not yet imported."
+            />
+          </>
+        )}
+        {route === "methodology" && (
+          <div className="methodology">
+            <h2>How to read the current graph</h2>
+            <p>
+              <b>Hierarchy:</b> IUCR classifications are grouped under their
+              published primary description. This is catalog membership, not a
+              legal offense hierarchy.
+            </p>
+            <p>
+              <b>Observed association:</b> Counts come from a server-side
+              aggregate of records sharing IUCR, Chicago-published FBI code, and
+              year. Each row is traceable to the public Chicago dataset snapshot
+              in the source manifest.
+            </p>
+            <p>
+              <b>Namespace separation:</b> The city field labeled FBI is treated
+              as Chicago-published data. It is not merged with FBI SRS or NIBRS
+              concepts based on code shape.
+            </p>
+            <p>
+              <b>Uncertainty:</b> No reviewed crosswalks, definition-based
+              candidates, official UCR/SRS release data, or validated conflict
+              determinations are currently loaded. Missing mappings are not
+              filled with inferred edges.
+            </p>
+            <p>
+              <b>Reproducibility:</b> Run <code>make ingest</code> to query
+              official sources. Snapshot hashes and retrieval times are recorded
+              in <code>data/manifests/latest.json</code>.
+            </p>
+          </div>
+        )}
+        {![
+          "explore",
+          "crosswalk",
+          "ambiguities",
+          "evidence",
+          "compare",
+          "classification",
+          "changes",
+          "sources",
+          "methodology",
+        ].includes(route) && (
+          <Unavailable
+            title="Workspace not found"
+            detail="Choose an available research workspace below."
+          />
+        )}
+        <div className="research-footer-links">
+          <Link href="/explore">Taxonomy</Link>
+          <Link href="/crosswalk">Crosswalk</Link>
+          <Link href="/evidence">Evidence</Link>
+          <Link href="/changes">Changes</Link>
+          <Link href="/methodology">Methodology</Link>
+        </div>
+        <CityDisclaimer />
+      </div>
+    </main>
+  );
+}
+
+function ResearchSearch({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="research-search">
+      <Search size={14} />
+      <input
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="Filter codes and descriptions"
+        aria-label="Filter classifications"
+      />
+    </label>
+  );
+}
+function SourceRecord({
+  title,
+  url,
+  note,
+}: {
+  title: string;
+  url: string;
+  note: string;
+}) {
+  return (
+    <article className="source-record">
+      <div>
+        <span className="pill-observed">Official source</span>
+        <h2>{title}</h2>
+        <p>{note}</p>
+      </div>
+      <a href={url} target="_blank" rel="noreferrer">
+        Open source ↗
+      </a>
+    </article>
+  );
+}
+function Unavailable({ title, detail }: { title: string; detail: string }) {
+  return (
+    <div className="unavailable">
+      <span className="node-kind">Evidence coverage boundary</span>
+      <h2>{title}</h2>
+      <p>{detail}</p>
+    </div>
+  );
+}
