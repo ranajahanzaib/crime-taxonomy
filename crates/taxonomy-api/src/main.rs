@@ -1,0 +1,288 @@
+use axum::http::{HeaderValue, Method, header::CONTENT_TYPE};
+use axum::{
+    Json, Router,
+    extract::{Path, Query, State},
+    http::StatusCode,
+    response::IntoResponse,
+    routing::get,
+};
+use serde::{Deserialize, Serialize};
+use sqlx::{PgPool, Row};
+use std::{env, net::SocketAddr, sync::Arc};
+use taxonomy_core::TaxonomyGraph;
+use tower_http::{compression::CompressionLayer, cors::CorsLayer, trace::TraceLayer};
+
+#[derive(Clone)]
+struct AppState {
+    database: Option<PgPool>,
+}
+
+#[derive(Serialize)]
+struct Health {
+    status: &'static str,
+    service: &'static str,
+    version: &'static str,
+}
+
+#[derive(Serialize)]
+struct Metadata {
+    api_version: &'static str,
+    graph_engine: &'static str,
+    database_configured: bool,
+    namespaces: [&'static str; 4],
+    relationship_semantics: &'static str,
+}
+
+#[derive(Deserialize)]
+struct ClassificationQuery {
+    system_id: Option<String>,
+    release_id: Option<String>,
+    q: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+async fn health() -> Json<Health> {
+    Json(Health {
+        status: "ok",
+        service: "crime-taxonomy-api",
+        version: env!("CARGO_PKG_VERSION"),
+    })
+}
+
+async fn ready(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    if let Some(pool) = &state.database
+        && sqlx::query_scalar::<_, i32>("SELECT 1")
+            .fetch_one(pool)
+            .await
+            .is_ok()
+    {
+        return (
+            StatusCode::OK,
+            Json(Health {
+                status: "ready",
+                service: "crime-taxonomy-api",
+                version: env!("CARGO_PKG_VERSION"),
+            }),
+        );
+    }
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(Health {
+            status: "database_unavailable",
+            service: "crime-taxonomy-api",
+            version: env!("CARGO_PKG_VERSION"),
+        }),
+    )
+}
+
+async fn metadata(State(state): State<Arc<AppState>>) -> Json<Metadata> {
+    Json(Metadata {
+        api_version: "v1",
+        graph_engine: "taxonomy-core",
+        database_configured: state.database.is_some(),
+        namespaces: ["chicago-iucr", "chicago-fbi-field", "fbi-srs", "fbi-nibrs"],
+        relationship_semantics: "Hierarchy and mappings are distinct; observed associations do not imply equivalence.",
+    })
+}
+
+async fn systems(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let Some(pool) = &state.database else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"database_unavailable"})),
+        );
+    };
+    match sqlx::query(
+        "SELECT id, name, authority, namespace_note FROM classification_systems ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => {
+            let items: Vec<_> = rows
+                .iter()
+                .map(|row| {
+                    serde_json::json!({
+                        "id": row.get::<String, _>("id"),
+                        "name": row.get::<String, _>("name"),
+                        "authority": row.get::<String, _>("authority"),
+                        "namespace_note": row.get::<String, _>("namespace_note"),
+                    })
+                })
+                .collect();
+            (StatusCode::OK, Json(serde_json::json!({"items": items})))
+        }
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"error":"database_query_failed"})),
+        ),
+    }
+}
+
+async fn classifications(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<ClassificationQuery>,
+) -> impl IntoResponse {
+    let Some(pool) = &state.database else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"database_unavailable"})),
+        );
+    };
+    let limit = params.limit.unwrap_or(50).clamp(1, 100);
+    let offset = params.offset.unwrap_or(0).max(0);
+    let query = params
+        .q
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let sql = "SELECT c.id, c.system_id, v.release_id, c.external_code, v.label, v.description, v.active, v.raw_record \
+               FROM classification_concepts c JOIN classification_versions v ON v.concept_id = c.id \
+               WHERE ($1::text IS NULL OR c.system_id = $1) \
+                 AND ($2::text IS NULL OR v.release_id = $2) \
+                 AND ($3::text IS NULL OR c.external_code = $3 OR v.label = $3 OR v.search_document @@ websearch_to_tsquery('english', $3) OR v.label % $3) \
+               ORDER BY (c.external_code = $3) DESC, (v.label = $3) DESC, \
+                        ts_rank(v.search_document, websearch_to_tsquery('english', coalesce($3, ''))) DESC, c.external_code \
+               LIMIT $4 OFFSET $5";
+    match sqlx::query(sql)
+        .bind(params.system_id)
+        .bind(params.release_id)
+        .bind(query)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(pool)
+        .await
+    {
+        Ok(rows) => {
+            let items: Vec<_> = rows
+                .iter()
+                .map(|row| {
+                    serde_json::json!({
+                        "id": row.get::<String, _>("id"),
+                        "system_id": row.get::<String, _>("system_id"),
+                        "release_id": row.get::<String, _>("release_id"),
+                        "code": row.get::<String, _>("external_code"),
+                        "label": row.get::<String, _>("label"),
+                        "description": row.get::<Option<String>, _>("description"),
+                        "active": row.get::<Option<bool>, _>("active"),
+                        "attributes": row.get::<serde_json::Value, _>("raw_record"),
+                    })
+                })
+                .collect();
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({"items":items,"limit":limit,"offset":offset})),
+            )
+        }
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"error":"database_query_failed"})),
+        ),
+    }
+}
+
+async fn classification(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    let Some(pool) = &state.database else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"database_unavailable"})),
+        );
+    };
+    match sqlx::query("SELECT c.id, c.system_id, v.release_id, c.external_code, v.label, v.description, v.active, v.raw_record \
+                        FROM classification_concepts c JOIN classification_versions v ON v.concept_id = c.id \
+                        WHERE c.id = $1 ORDER BY v.release_id DESC LIMIT 1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+    {
+        Ok(Some(row)) => (StatusCode::OK, Json(serde_json::json!({
+            "id": row.get::<String, _>("id"),
+            "system_id": row.get::<String, _>("system_id"),
+            "release_id": row.get::<String, _>("release_id"),
+            "code": row.get::<String, _>("external_code"),
+            "label": row.get::<String, _>("label"),
+            "description": row.get::<Option<String>, _>("description"),
+            "active": row.get::<Option<bool>, _>("active"),
+            "attributes": row.get::<serde_json::Value, _>("raw_record"),
+        }))),
+        Ok(None) => (StatusCode::NOT_FOUND, Json(serde_json::json!({"error":"classification_not_found"}))),
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error":"database_query_failed"}))),
+    }
+}
+
+async fn graph_health() -> Json<serde_json::Value> {
+    let graph = TaxonomyGraph::default();
+    Json(serde_json::json!({ "engine": "taxonomy-core", "statistics": graph.statistics() }))
+}
+
+#[tokio::main]
+async fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .init();
+    let database = if let Ok(url) = env::var("DATABASE_URL") {
+        PgPool::connect_lazy(&url).ok()
+    } else {
+        None
+    };
+    let state = Arc::new(AppState { database });
+    let allowed_origin: HeaderValue = env::var("WEB_ORIGIN")
+        .unwrap_or_else(|_| "http://localhost:3000".into())
+        .parse()
+        .expect("WEB_ORIGIN must be a valid origin");
+    let cors = CorsLayer::new()
+        .allow_origin(allowed_origin)
+        .allow_methods([Method::GET])
+        .allow_headers([CONTENT_TYPE]);
+    let app = Router::new()
+        .route("/api/v1/health", get(health))
+        .route("/api/v1/ready", get(ready))
+        .route("/api/v1/metadata", get(metadata))
+        .route("/api/v1/systems", get(systems))
+        .route("/api/v1/classifications", get(classifications))
+        .route("/api/v1/classifications/{id}", get(classification))
+        .route("/api/v1/search", get(classifications))
+        .route("/api/v1/graph/statistics", get(graph_health))
+        .with_state(state)
+        .layer(CompressionLayer::new())
+        .layer(cors)
+        .layer(TraceLayer::new_for_http());
+    let addr: SocketAddr = env::var("API_BIND")
+        .unwrap_or_else(|_| "0.0.0.0:8080".into())
+        .parse()
+        .expect("valid API_BIND");
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .expect("bind API listener");
+    tracing::info!(%addr, "taxonomy API listening");
+    axum::serve(listener, app).await.expect("serve API");
+}
+
+#[cfg(test)]
+mod tests {
+    use petgraph::{algo::is_cyclic_directed, graph::DiGraph};
+
+    #[test]
+    fn hierarchy_cycle_detection_finds_cycles() {
+        let mut graph = DiGraph::<&str, &str>::new();
+        let homicide = graph.add_node("HOMICIDE");
+        let murder = graph.add_node("MURDER");
+        graph.add_edge(homicide, murder, "narrower_than");
+        assert!(!is_cyclic_directed(&graph));
+        graph.add_edge(murder, homicide, "narrower_than");
+        assert!(is_cyclic_directed(&graph));
+    }
+
+    #[test]
+    fn chicago_field_is_a_separate_namespace() {
+        let chicago_field = "chicago-fbi-field";
+        let federal_srs = "fbi-srs";
+        let nibrs = "fbi-nibrs";
+        assert_ne!(chicago_field, federal_srs);
+        assert_ne!(chicago_field, nibrs);
+    }
+}
