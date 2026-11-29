@@ -1,55 +1,299 @@
-# Project Title
+# Crime Taxonomy
 
-[![GitHub license](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE) [![PRs Welcome](https://img.shields.io/badge/PRs-Welcome-brightgreen.svg)](./CONTRIBUTING.md)
+**An interactive atlas of crime classification systems.**
 
-One-line description of what this project does and who it's for.
+Crime Taxonomy is a research and exploration platform that connects Chicago's Illinois Uniform Crime Reporting (IUCR) codes with federal classification systems (FBI NIBRS 2025.0). Rather than forcing artificial 1:1 crosswalks or treating co-occurrence as equivalence, the platform treats record co-occurrence as empirical evidence of an observed association, models classification namespaces separately, and quantifies classification dispersion with Shannon entropy.
 
-## Features
+![Crime Taxonomy Atlas Overview](docs/screenshots/overview.png)
+_Interactive Classification Atlas with Radial layout, active hierarchy filters, and the Classification Inspector displaying empirical record counts and observed Chicago-published FBI field associations._
 
-- Feature one
-- Feature two
-- Feature three
+---
+
+## The Problem It Solves
+
+Criminology datasets often combine local municipal penal codes with federal reporting categories. For example, the City of Chicago publishes crime records with both a local 4-digit **IUCR code** (e.g. `0460` for `BATTERY - SIMPLE`) and an **FBI code field** (e.g. `08B`). Researchers, public interest technologists, and policy analysts frequently struggle with:
+
+- **Namespace conflation:** Assuming local codes map one-to-one to federal definitions when definitions actually diverge.
+- **Hidden ambiguity:** A single municipal code mapping to multiple federal categories over time, or multiple local offenses sharing one coarse reporting code.
+- **Missing provenance:** Lack of traceable evidence for why specific mappings are asserted.
+- **Unobserved categories:** Historical or rarely cited penal codes that have zero observed records in modern reporting datasets.
+
+Crime Taxonomy maintains strict namespace isolation between local codes (`chicago-iucr`), reporting observations (`chicago-fbi-field`), and federal standards (`fbi-nibrs`), providing an evidence-driven graph and quantifiable dispersion metrics.
+
+---
+
+## Key Features
+
+- **Interactive Classification Atlas:** Canvas and SVG-based graph explorer with 5 layout algorithms: Organic, Taxonomy Tree, Radial Atlas, Bipartite, and Ambiguity.
+- **Deep Node Inspection:** Select any node to view official descriptions, active catalog status, index classification, observed record volumes, and source provenance.
+- **Full-Text & Code Search:** Filter across 434 IUCR codes and 34 primary classification families with instant graph isolation (`⌘K`).
+- **Ambiguity & Dispersion Analysis:** Calculates observed association shares, Shannon entropy $H(i) = -\sum p \log_2(p)$, missing-field coverage, year ranges (2001–2026), and dominant-code stability over time.
+- **Crosswalk Matrix:** Interactive co-occurrence grid mapping 418 observed IUCR codes against 26 Chicago-published FBI code values across 8.6+ million historical records.
+- **Official FBI NIBRS 2025.0 Catalog:** Complete parsed taxonomy of all 81 offense codes (71 Group A, 10 Group B) with official §2.4 definitions, crime-against categories, and conversion tracking from the FBI User Manual.
+- **Side-by-Side Comparison:** Compare any two classifications to inspect description discrepancies, reporting frequencies, and annual trends.
+- **High-Performance Rust Core:** Reusable `taxonomy-core` engine implementing cycle detection, transitive hierarchy traversals, and bounded graph algorithms via `petgraph`.
+- **Zero-Dependency Export:** Export filtered graph subgraphs directly as standardized JSON.
+
+---
+
+## Showcase & Visual Walkthrough
+
+### 1. Radial Atlas & Classification Inspector
+
+The Radial layout organizes offenses hierarchically from core crime categories outward into specific offenses, linked by dashed lines to observed federal reporting fields.
+
+|                    Radial Classification Atlas                     |                        Ambiguity Dispersion Layout                        |
+| :----------------------------------------------------------------: | :-----------------------------------------------------------------------: |
+|         ![Radial Atlas](docs/screenshots/atlas-radial.png)         |     ![Ambiguity Layout](docs/screenshots/atlas-ambiguity-layout.png)      |
+| _Radial graph grouping 30 IUCR offenses under the BATTERY family._ | _Nodes clustered and colored by observed Shannon entropy and dispersion._ |
+
+### 2. Ambiguity & Association Workspace
+
+The Ambiguity workspace audits empirical reporting stability across 8,688,381 denominator records, identifying which municipal codes maintain stable single-code reporting versus multi-code drift.
+
+![Ambiguity Workspace](docs/screenshots/ambiguity-workspace.png)
+_Association dispersion table ranking classifications by Shannon entropy, leading association share, usable code coverage, and 26-year stability._
+
+### 3. Crosswalk Matrix
+
+The matrix visualizes co-occurrence density across the entire catalog, distinguishing dense reporting clusters (such as theft and battery) from sparse offenses.
+
+![Crosswalk Matrix](docs/screenshots/crosswalk-matrix.png)
+_Crosswalk matrix displaying 418 observed IUCR / Chicago FBI code pairs and 8,470 year-stratified groups._
+
+### 4. Official FBI NIBRS 2025.0 Taxonomy
+
+An authoritative reference catalog parsed from the FBI NIBRS 2025.0 User Manual specification.
+
+|               NIBRS 2025.0 Offense Directory                |                              Offense Definition & Metadata                              |
+| :---------------------------------------------------------: | :-------------------------------------------------------------------------------------: |
+|    ![NIBRS Catalog](docs/screenshots/nibrs-catalog.png)     |                   ![NIBRS Detail](docs/screenshots/nibrs-detail.png)                    |
+| _Filterable listing of Group A and Group B NIBRS offenses._ | _Official §2.4 definitions and reporting parameters for code 13A (Aggravated Assault)._ |
+
+### 5. Classification Comparison & Detail Inspection
+
+|                         Side-by-Side Comparison Workspace                          |                     Single Classification Detail & Annual Trend                      |
+| :--------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------: |
+|       ![Classification Compare](docs/screenshots/classification-compare.png)       |         ![Classification Detail](docs/screenshots/classification-detail.png)         |
+| _Comparative analysis of IUCR 0460 (Battery - Simple) vs 0486 (Domestic Battery)._ | _Detailed record count and annual distribution for IUCR 0110 (First Degree Murder)._ |
+
+---
+
+## Research Model
+
+The platform enforces strict boundaries between catalog structure and empirical observation:
+
+```mermaid
+flowchart LR
+  A[City of Chicago IUCR Catalog] -->|Primary description hierarchy| B[IUCR Classifications]
+  C[Chicago Crime Records 2001–2026] -->|Server-aggregated counts| D[IUCR × Chicago FBI Field × Year]
+  B -->|Observed co-occurrence only| D
+  E[FBI UCR/SRS] -. Separate namespace; not loaded .-> F[Future Authoritative Releases]
+  G[FBI NIBRS 2025.0 Manual] -. Separate namespace; no crosswalk asserted .-> H[Official Federal Offenses]
+```
+
+- **Hierarchy vs Association:** Parent-child relationships (e.g. `HOMICIDE` → `0110 FIRST DEGREE MURDER`) represent official catalog structure. Dashed links represent co-occurrence in police incident records.
+- **Empirical Co-occurrence $\neq$ Equivalence:** When records with IUCR `0110` co-occur with FBI field `01A`, this records reporting practice, not formal statutory equivalence.
+- **Dispersion Metrics:** Shannon entropy $H(i) = -\sum p_j \log_2(p_j)$ measures how broadly an offense's records are distributed across reporting codes. $H = 0.0$ indicates perfect consistency; higher entropy signals multi-category dispersion.
+
+---
+
+## Repository Structure
+
+```text
+crime-taxonomy/
+├── apps/
+│   └── web/                   # Next.js 16 interactive atlas and research workspaces
+│       ├── app/               # Next.js App Router ([...slug], layout, globals)
+│       ├── components/        # Atlas canvas/SVG, Ambiguity, NIBRS, Compare workspaces
+│       └── public/data/       # Normalized JSON snapshots (IUCR, observations, NIBRS)
+├── crates/
+│   ├── taxonomy-core/         # Pure Rust domain library (graph algorithms, entropy, cycles)
+│   └── taxonomy-api/          # Axum HTTP REST API for taxonomy metadata and search
+├── database/
+│   ├── migrations/            # PostgreSQL foundation schema (0001_foundation.sql)
+│   └── migrate.sh             # Schema migration runner
+├── data/
+│   ├── manifests/             # Timestamped provenance manifests with SHA-256 hashes
+│   ├── normalized/            # Cleaned JSON datasets
+│   └── raw/                   # Raw Socrata API dumps and official FBI PDF manuals
+├── docs/
+│   └── screenshots/           # Application screenshots and visual proofs
+├── ingestion/
+│   ├── ingest.py              # Ingestion pipeline (httpx, Pydantic, Polars)
+│   ├── nibrs.py               # PDF parser for official FBI NIBRS specification
+│   ├── derive_metrics.py      # Shannon entropy and dispersion metric calculator
+│   └── tests/                 # Ingestion and metric calculation unit tests
+├── Makefile                   # Primary developer automation interface
+└── package.json               # Monorepo workspace configuration
+```
+
+---
 
 ## Getting Started
 
 ### Prerequisites
 
-List anything the user needs to have installed before they can use this project.
+- **Node.js** 22+ & **pnpm** 10+
+- **Rust** 1.85+ (stable toolchain with `cargo` and `clippy`)
+- **Python** 3.12+ with **uv**
+- _(Optional)_ **Docker Compose** for PostgreSQL foundation
 
-### Installation
+### 1. Installation
 
-```bash
-# Clone the repository
-git clone https://github.com/username/repo-name.git
-cd repo-name
+Clone the repository and install dependencies:
 
-# Install dependencies
-# add your install command here
+```sh
+git clone https://github.com/ranajahanzaib/crime-taxonomy.git
+cd crime-taxonomy
+cp .env.example .env
+make setup
 ```
 
-### Usage
+### 2. Run Tests & Validation
 
-```bash
-# Add your run command here
+Run all unit tests across the Rust workspace and Python pipeline:
+
+```sh
+make test
 ```
 
-## Contributing
+Run code quality linters:
 
-We'd love to accept your patches and contributions to this project. There are just a few guidelines you need to follow.
+```sh
+make lint
+```
 
-### [Code of Conduct](./CODE_OF_CONDUCT.md)
+### 3. Build & Run the Web Application
 
-This project follows the [Contributor Covenant](https://www.contributor-covenant.org/) as its Code of Conduct, and we expect all project participants to adhere to it. Kindly read the [full guide](./CODE_OF_CONDUCT.md) to understand what actions will not be tolerated.
+Build the production bundles:
 
-### [Contributing Guide](./CONTRIBUTING.md)
+```sh
+make build
+```
 
-Read our [contributing guide](./CONTRIBUTING.md) to learn about our development process, how to propose bug fixes and improvements, and how to build and test your changes to the project.
+Start the interactive Next.js atlas locally:
 
-### Issues
+```sh
+cd apps/web && ./node_modules/.bin/next dev -p 3001
+```
 
-Feel free to submit issues and enhancement requests. Use the template provided when creating an issue to ensure your request is clear and actionable.
+Open [http://localhost:3001](http://localhost:3001) in your browser.
 
-See the open issues for a complete list of proposed features (and known issues).
+### 4. Run the Rust Taxonomy API
+
+```sh
+cargo run --release -p taxonomy-api
+```
+
+The API starts on `http://127.0.0.1:8080`.
+
+---
+
+## API & Library Usage
+
+### Rust Crate: `taxonomy-core`
+
+The `taxonomy-core` crate provides immutable graph representations, cycle detection, and entropy calculations:
+
+```rust
+use taxonomy_core::{
+    Classification, Evidence, EvidenceStrength, GraphError,
+    Relationship, RelationshipType, ReviewStatus, TaxonomyGraph, shannon_entropy,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+fn main() -> Result<(), GraphError> {
+    let mut graph = TaxonomyGraph::new();
+
+    // Register classifications in distinct namespaces
+    graph.add_classification(Classification {
+        id: "city:0110".into(),
+        system_id: "chicago-iucr".into(),
+        code: "0110".into(),
+        title: "FIRST DEGREE MURDER".into(),
+        description: None,
+        category: Some("HOMICIDE".into()),
+        active: true,
+    })?;
+
+    // Add verified mappings with supporting evidence
+    graph.add_relationship(Relationship {
+        source_id: "city:0110".into(),
+        target_id: "nibrs:09A".into(),
+        relationship_type: RelationshipType::ExactMatch,
+        review_status: ReviewStatus::Accepted,
+        evidence: vec![Evidence {
+            source_url: "https://le.fbi.gov/".into(),
+            retrieved_at: "2026-11-29T00:00:00Z".into(),
+            supports: true,
+            strength: EvidenceStrength::Verified,
+            rationale: "Statutory mapping verified against official specification".into(),
+        }],
+    })?;
+
+    // Compute Shannon entropy for code dispersion
+    let mut counts = BTreeMap::new();
+    counts.insert("01A".to_string(), 14367);
+    let entropy = shannon_entropy(&counts);
+    assert_eq!(entropy, Some(0.0));
+
+    Ok(())
+}
+```
+
+### Axum HTTP Endpoints
+
+The `taxonomy-api` service exposes standardized health, metadata, and graph query endpoints:
+
+```sh
+# Health check
+curl -s http://127.0.0.1:8080/api/v1/health | jq .
+# {
+#   "status": "ok",
+#   "service": "crime-taxonomy-api",
+#   "version": "0.1.0"
+# }
+
+# Service metadata & namespaces
+curl -s http://127.0.0.1:8080/api/v1/metadata | jq .
+# {
+#   "api_version": "v1",
+#   "graph_engine": "taxonomy-core",
+#   "database_configured": false,
+#   "namespaces": ["chicago-iucr", "chicago-fbi-field", "fbi-srs", "fbi-nibrs"],
+#   "relationship_semantics": "Hierarchy and mappings are distinct; observed associations do not imply equivalence."
+# }
+```
+
+---
+
+## Data Pipeline & Provenance
+
+The ingestion pipeline fetches authoritative snapshots directly from official open-data endpoints and generates cryptographic manifests:
+
+| Dataset                      | Publisher                       | Endpoint / Document         | Extraction                                                  |
+| :--------------------------- | :------------------------------ | :-------------------------- | :---------------------------------------------------------- |
+| **IUCR Codes**               | City of Chicago                 | Socrata `c7ck-438e`         | 434 codes; preserves string format & leading zeroes         |
+| **Crimes (2001–Present)**    | City of Chicago                 | Socrata `ijzp-q8t2`         | Grouped aggregates by IUCR, Chicago FBI field, & year       |
+| **NIBRS 2025.0 User Manual** | Federal Bureau of Investigation | Official PDF (`062625.pdf`) | 81 offense codes (71 Group A, 10 Group B), §2.4 definitions |
+
+To refresh data snapshots from the upstream sources:
+
+```sh
+make refresh
+make derive-analysis
+```
+
+Snapshot checksums and retrieval metadata are tracked in `data/manifests/latest.json`.
+
+---
+
+## Official City of Chicago Data Disclaimer
+
+> _This site provides applications using data that has been modified for use from its original source, www.cityofchicago.org, the official website of the City of Chicago. The City of Chicago makes no claims as to the content, accuracy, timeliness, or completeness of any of the data provided at this site. The data provided at this site is subject to change at any time. It is understood that the data provided at this site is being used at one's own risk._
+
+---
 
 ## License & Custom Work
 
@@ -57,8 +301,8 @@ See the open issues for a complete list of proposed features (and known issues).
 [![Upwork](https://img.shields.io/badge/Upwork-Hire%20Me-14A800?style=flat&logo=upwork&logoColor=white)](https://www.upwork.com/freelancers/~01bbcf6edb91a8df5f)
 [![Contra](https://img.shields.io/badge/Contra-Hire%20Me-000000?style=flat)](https://contra.com/ranajahanzaib/)
 
-**License:** MIT, see [LICENSE](LICENSE). Free for personal, academic, and commercial use.
+**License:** [MIT](LICENSE). Free for personal, academic, and commercial use.
 
 **Author:** Rana Jahanzaib
 
-**Need this built for your stack?** Email me what you're working on: work@withrana.com
+**Need this built for your stack?** Email me what you're working on: [work@withrana.com](mailto:work@withrana.com)

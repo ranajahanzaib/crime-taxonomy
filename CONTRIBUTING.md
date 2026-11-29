@@ -1,46 +1,36 @@
 ## Contributing
 
-We welcome contributions of all kinds to improve this project! Here's how you can get involved:
+Contributions to Crime Taxonomy are welcome. Before starting a substantial change, open an issue in the [GitHub repository](https://github.com/ranajahanzaib/crime-taxonomy) to discuss its scope.
 
-1. **Fork the Repository**: Start by forking the repository to your GitHub account.
+### Development setup
 
-2. **Clone Your Fork**: Clone the forked repository to your local machine:
+Install the prerequisites listed in the README, then run:
 
-   ```bash
-   git clone <repo_url>
-   cd repo_dir
-   ```
+```sh
+git clone https://github.com/ranajahanzaib/crime-taxonomy.git
+cd crime-taxonomy
+cp .env.example .env
+make setup
+make ingest
+make dev
+```
 
-3. **Create a Branch**: Create a new branch for your feature or bug fix:
+Run the checks relevant to a change before opening a pull request:
 
-   ```bash
-   git checkout -b feature-name
-   ```
+```sh
+make test
+make lint
+corepack pnpm --filter @crime-taxonomy/web typecheck
+corepack pnpm --filter @crime-taxonomy/web build
+```
 
-4. **Make Changes**: Make your changes to the codebase. Be sure to follow existing code style and conventions.
+### Contribution guidelines
 
-5. **Commit Changes**: Commit your changes with a clear and descriptive message:
+- Follow the existing language and formatting conventions for Rust, Python, TypeScript, and SQL.
+- Add or update tests for changed behavior.
+- Update the README when setup, supported behavior, or data limitations change.
+- Preserve source codes, release identifiers, retrieval provenance, and publisher terminology.
+- Keep source-record associations separate from semantic equivalence claims. Do not add a crosswalk without cited evidence and a documented review state.
+- Do not commit credentials, local environment files, individual crime records, or unreviewed generated snapshots.
 
-   ```bash
-   git commit -m "Add detailed description of the changes"
-   ```
-
-6. **Push Changes**: Push your changes to your fork:
-
-   ```bash
-   git push origin feature-name
-   ```
-
-7. **Submit a Pull Request**: Open a pull request from your branch to the main repository's branch. Include a detailed description of your changes and the problem they solve.
-
-8. **Review and Feedback**: Participate in the review process. Make any requested changes, and your contribution will be merged!
-
-### Guidelines
-
-- Ensure your code follows the existing style and conventions.
-- Include tests for any new functionality or bug fixes.
-- Write clear, concise commit messages and pull request descriptions.
-
-### Issues
-
-Feel free to report bugs or suggest enhancements by creating an issue. Be sure to include detailed information about the problem and, if possible, steps to reproduce it.
+Open a pull request against `main` with a concise summary, relevant issue link, and the checks run. Use the pull request template to describe behavior changes and compatibility impact.
