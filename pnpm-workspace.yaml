@@ -1,0 +1,7 @@
+packages:
+  - apps/*
+
+# The project specification requires current stable packages. pnpm 12 otherwise
+# rejects dependencies published in the previous 24 hours, including the latest
+# compatible versions resolved into the checked-in lockfile.
+minimumReleaseAge: 0

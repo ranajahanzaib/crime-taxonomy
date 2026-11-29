@@ -1,0 +1,9 @@
+[project]
+name = "crime-taxonomy-ingestion"
+version = "0.1.0"
+description = "Reproducible source ingestion for Crime Taxonomy"
+requires-python = ">=3.12"
+dependencies = ["polars", "pydantic", "httpx", "pypdf"]
+
+[tool.uv]
+package = false

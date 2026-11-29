@@ -1,0 +1,7 @@
+[workspace]
+resolver = "3"
+members = ["crates/taxonomy-core", "crates/taxonomy-api"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"

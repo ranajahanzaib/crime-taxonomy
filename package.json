@@ -1,0 +1,11 @@
+{
+  "name": "crime-taxonomy",
+  "private": true,
+  "packageManager": "pnpm@10.26.2",
+  "scripts": {
+    "dev": "pnpm --filter @crime-taxonomy/web dev",
+    "build": "pnpm --filter @crime-taxonomy/web build",
+    "lint": "pnpm --filter @crime-taxonomy/web lint",
+    "typecheck": "pnpm --filter @crime-taxonomy/web typecheck"
+  }
+}

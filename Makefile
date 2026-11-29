@@ -1,0 +1,62 @@
+export PATH := $(CURDIR)/bin:$(HOME)/.cargo/bin:$(PATH)
+export DEVELOPER_DIR ?= /Library/Developer/CommandLineTools
+export SDKROOT ?= /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
+
+PNPM ?= $(CURDIR)/bin/pnpm
+
+.PHONY: setup dev db-up db-migrate ingest refresh derive-analysis validate build test lint format export clean
+
+setup:
+	cd ingestion && uv sync --locked
+	$(PNPM) install --frozen-lockfile
+
+db-up:
+	docker compose up -d db
+
+db-migrate:
+	set -a; . ./.env; set +a; sh database/migrate.sh
+
+ingest:
+	cd ingestion && uv run --locked python ingest.py
+	cp data/normalized/iucr.json apps/web/public/data/iucr.json
+	cp data/normalized/observations.json apps/web/public/data/observations.json
+	cp data/normalized/missing_observations.json apps/web/public/data/missing_observations.json
+	cp data/normalized/association_metrics.json apps/web/public/data/association_metrics.json
+	cp data/normalized/nibrs.json apps/web/public/data/nibrs.json
+	cp data/manifests/latest.json apps/web/public/data/manifest.json
+
+refresh: ingest
+
+derive-analysis:
+	cd ingestion && uv run --locked python derive_metrics.py
+
+ingest-docker:
+	docker compose --profile tools run --rm ingest
+
+validate:
+	cd ingestion && uv run --locked python -m unittest discover -s tests -v
+
+dev:
+	docker compose up --build
+
+build:
+	cargo build --workspace --release
+	$(PNPM) --filter @crime-taxonomy/web build
+
+test:
+	cargo test --workspace
+	$(MAKE) validate
+
+lint:
+	cargo clippy --workspace --all-targets -- -D warnings
+	$(PNPM) --filter @crime-taxonomy/web lint
+
+format:
+	cargo fmt --all
+	cd ingestion && uv run --locked python -m compileall -q .
+
+export:
+	@echo "Use the atlas Export graph JSON control to export the active filtered graph."
+
+clean:
+	rm -rf apps/web/.next target
