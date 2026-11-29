@@ -1,0 +1,99 @@
+{
+  "retrieved_at": "2026-11-29T03:19:06+00:00",
+  "sources": {
+    "chicago_iucr_catalog": {
+      "dataset_id": "c7ck-438e",
+      "title": "Chicago Police Department - Illinois Uniform Crime Reporting (IUCR) Codes",
+      "catalog_snapshot": {
+        "file": "data/raw/iucr-catalog-20261129T031906.json",
+        "sha256": "8db72baeed5e2aeb2da5a2934899465e2d0ecd8392825e17f6996ead6ca1e179",
+        "bytes": 61010,
+        "source_url": "https://data.cityofchicago.org/resource/c7ck-438e.json"
+      },
+      "records": 434,
+      "fields": [
+        "active",
+        "index_code",
+        "iucr",
+        "primary_description",
+        "secondary_description"
+      ],
+      "active_records": 424
+    },
+    "chicago_crime_observations": {
+      "dataset_id": "ijzp-q8t2",
+      "aggregation": "count by IUCR, Chicago-published FBI code, and year",
+      "records": 8470,
+      "source_snapshot": {
+        "file": "data/raw/chicago-observations-20261129T031906.json",
+        "sha256": "85547e64b98b6261493557319a0550934b740d877641518b7b395c26885b72e0",
+        "bytes": 520862,
+        "source_url": "https://data.cityofchicago.org/resource/ijzp-q8t2.json"
+      },
+      "scope_note": "Chicago-published FBI field; not asserted equivalent to FBI UCR/SRS or NIBRS."
+    },
+    "chicago_missing_fbi_code_observations": {
+      "dataset_id": "ijzp-q8t2",
+      "aggregation": "all-IUCR count minus valid Chicago FBI-field observation groups",
+      "groups": 0,
+      "derived_at": "2026-11-29T03:43:05+00:00",
+      "scope_note": "Missing-code source rows are not evidence of a missing semantic crosswalk."
+    },
+    "fbi_nibrs": {
+      "namespace": "fbi-nibrs",
+      "release": "2025.0",
+      "title": "2025.0 NIBRS User Manual",
+      "source_url": "https://le.fbi.gov/file-repository/nibrs-user-manual-2025-0-062625.pdf",
+      "publication_date": "2025-06-23",
+      "effective_date": null,
+      "sha256": "06e8c400000c1ed559ed8dcce2ca8367d4c82c893c8341850bacdef83e5bf73a",
+      "record_count": 81,
+      "group_a_count": 71,
+      "group_b_count": 10,
+      "definitions_count": 79,
+      "note": "Official 2025.0 FBI NIBRS manual release. No effective date is asserted where the manual does not specify one.",
+      "source_snapshot": {
+        "file": "data/raw/fbi-nibrs-user-manual-2025.0-20261129T031906.pdf",
+        "sha256": "06e8c400000c1ed559ed8dcce2ca8367d4c82c893c8341850bacdef83e5bf73a",
+        "bytes": 3223021,
+        "source_url": "https://le.fbi.gov/file-repository/nibrs-user-manual-2025-0-062625.pdf"
+      },
+      "parser": "pypdf layout text extractor; listing count guards require 71 Group A and 10 Group B rows."
+    },
+    "chicago_iucr_totals": {
+      "dataset_id": "ijzp-q8t2",
+      "aggregation": "count by IUCR across all Chicago-published FBI-field values",
+      "groups": 418,
+      "retrieved_at": "2026-11-29T03:43:05+00:00",
+      "source_snapshot": {
+        "file": "data/raw/chicago-iucr-totals-20261129T034305.json",
+        "sha256": "d09b4c4b924420aa017fdf73b199bdfc35813dafa25946c727674399ce7fcfe5",
+        "bytes": 13552,
+        "source_url": "https://data.cityofchicago.org/resource/ijzp-q8t2.json"
+      }
+    },
+    "chicago_observation_analysis": {
+      "derived_at": "2026-11-29T03:43:05+00:00",
+      "metric_rows": 434,
+      "observation_snapshot": {
+        "file": "data/raw/chicago-observations-20261129T031906.json",
+        "sha256": "85547e64b98b6261493557319a0550934b740d877641518b7b395c26885b72e0",
+        "bytes": 520862,
+        "source_url": "https://data.cityofchicago.org/resource/ijzp-q8t2.json"
+      },
+      "denominator_snapshot": {
+        "file": "data/raw/chicago-iucr-totals-20261129T034305.json",
+        "sha256": "d09b4c4b924420aa017fdf73b199bdfc35813dafa25946c727674399ce7fcfe5",
+        "bytes": 13552,
+        "source_url": "https://data.cityofchicago.org/resource/ijzp-q8t2.json"
+      },
+      "metrics": [
+        "association_share",
+        "usable_fbi_code_coverage",
+        "Shannon_entropy_bits",
+        "year_range",
+        "dominant_code_year_stability"
+      ]
+    }
+  }
+}
