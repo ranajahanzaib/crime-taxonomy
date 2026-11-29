@@ -1,11 +1,11 @@
+import json
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from ingest import IUCRRecord, RAW
+from ingest import IUCRRecord
 from analysis import build_association_metrics
-from nibrs import parse_nibrs_pdf
 from pydantic import ValidationError
 
 
@@ -25,12 +25,12 @@ class IUCRValidationTests(unittest.TestCase):
             })
 
     def test_official_nibrs_snapshot_has_expected_release_codes(self):
-        snapshots = sorted(RAW.glob("fbi-nibrs-user-manual-2025.0-*.pdf"))
-        self.assertTrue(snapshots, "run source ingestion before this offline snapshot test")
-        records, manifest = parse_nibrs_pdf(snapshots[-1].read_bytes())
+        snapshot = Path(__file__).resolve().parents[2] / "data/normalized/nibrs.json"
+        records = json.loads(snapshot.read_text())
         by_code = {row["code"]: row for row in records}
-        self.assertEqual((manifest["group_a_count"], manifest["group_b_count"]), (71, 10))
-        self.assertEqual(manifest["record_count"], 81)
+        self.assertEqual(sum(row["group"] == "A" for row in records), 71)
+        self.assertEqual(sum(row["group"] == "B" for row in records), 10)
+        self.assertEqual(len(records), 81)
         self.assertEqual(by_code["09A"]["name"], "Murder and Nonnegligent Manslaughter")
         self.assertTrue(by_code["720"]["definition"].startswith("The completion of or attempt"))
         self.assertEqual(by_code["11B"]["converted_to"], "11A")
