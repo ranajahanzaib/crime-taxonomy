@@ -7,27 +7,38 @@ on:
     branches: [main]
 
 jobs:
-  build:
+  ingestion:
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - uses: astral-sh/setup-uv@v6
         with:
-          node-version: 20
+          enable-cache: true
+          cache-dependency-glob: ingestion/uv.lock
+      - run: uv sync --locked --directory ingestion
+      - run: uv run --locked --directory ingestion python -m unittest discover -s tests -v
 
-      # Uncomment and adjust the steps below to match your project's setup
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
 
-      # - name: Install dependencies
-      #   run: npm ci
-
-      # - name: Lint
-      #   run: npm run lint
-
-      # - name: Run tests
-      #   run: npm test
-
-      # - name: Build
-      #   run: npm run build
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @crime-taxonomy/web typecheck
+      - run: pnpm --filter @crime-taxonomy/web lint
+      - run: pnpm --filter @crime-taxonomy/web build

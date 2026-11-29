@@ -1,0 +1,16 @@
+.git
+.next
+node_modules
+**/node_modules
+**/.venv
+target
+**/target
+.env
+.env.*
+!.env.example
+data/raw
+PLAN.md
+__pycache__
+*.py[cod]
+.DS_Store
+*.log

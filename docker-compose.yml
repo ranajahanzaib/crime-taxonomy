@@ -1,0 +1,53 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-crime_taxonomy}
+      POSTGRES_USER: ${POSTGRES_USER:-crime_taxonomy}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_development_only}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-crime_taxonomy} -d ${POSTGRES_DB:-crime_taxonomy}",
+        ]
+      interval: 4s
+      timeout: 3s
+      retries: 20
+  api:
+    build:
+      context: .
+      dockerfile: crates/taxonomy-api/Dockerfile
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-crime_taxonomy}:${POSTGRES_PASSWORD:-local_development_only}@db:5432/${POSTGRES_DB:-crime_taxonomy}
+      API_BIND: 0.0.0.0:8080
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3001}
+      RUST_LOG: info
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      db:
+        condition: service_healthy
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    environment:
+      API_BASE_URL: http://api:8080
+    ports: ["127.0.0.1:${WEB_PORT:-3001}:3000"]
+    depends_on: [api]
+  ingest:
+    profiles: ["tools"]
+    build:
+      context: .
+      dockerfile: ingestion/Dockerfile
+    volumes:
+      - ./data:/app/data
+      - ./apps/web/public/data:/app/apps/web/public/data
+    command: ["uv", "run", "--locked", "python", "ingest.py"]
+volumes:
+  postgres_data:

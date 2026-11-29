@@ -1,0 +1,29 @@
+name: Source refresh
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: ingestion/uv.lock
+      - run: uv sync --locked --directory ingestion
+      - name: Retrieve and validate public sources
+        run: uv run --locked --directory ingestion python ingest.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chicago-classification-snapshot
+          path: |
+            data/raw/
+            data/normalized/
+            apps/web/public/data/
+            data/manifests/latest.json
+          if-no-files-found: error
