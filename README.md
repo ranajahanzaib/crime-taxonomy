@@ -2,6 +2,8 @@
 
 **An interactive atlas of crime classification systems.**
 
+**Live demo:** [crime-taxonomy.r4na.workers.dev](https://crime-taxonomy.r4na.workers.dev)
+
 Crime Taxonomy is a research and exploration platform that connects Chicago's Illinois Uniform Crime Reporting (IUCR) codes with federal classification systems (FBI NIBRS 2025.0). Rather than forcing artificial 1:1 crosswalks or treating co-occurrence as equivalence, the platform treats record co-occurrence as empirical evidence of an observed association, models classification namespaces separately, and quantifies classification dispersion with Shannon entropy.
 
 ![Crime Taxonomy Atlas Overview](docs/screenshots/overview.png)
