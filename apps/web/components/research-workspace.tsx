@@ -18,21 +18,25 @@ type Observation = {
   year: number;
   records: number;
 };
-type Props = { path: string[]; initialLeft?: string; initialRight?: string };
+type Props = { path: string[] };
 const plural = new Intl.NumberFormat("en-US");
 
-export default function ResearchWorkspace({
-  path,
-  initialLeft,
-  initialRight,
-}: Props) {
+export default function ResearchWorkspace({ path }: Props) {
   const route = path[0] ?? "";
   const codeParam = path[0] === "classification" ? path[1] : undefined;
   const [catalog, setCatalog] = useState<IUCR[]>([]);
   const [observations, setObservations] = useState<Observation[]>([]);
   const [q, setQ] = useState("");
-  const [left, setLeft] = useState(initialLeft ?? "0110");
-  const [right, setRight] = useState(initialRight ?? "0130");
+  const [left, setLeft] = useState("0110");
+  const [right, setRight] = useState("0130");
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const initialLeft = params.get("left");
+    const initialRight = params.get("right");
+    if (initialLeft) setLeft(initialLeft);
+    if (initialRight) setRight(initialRight);
+  }, []);
 
   useEffect(() => {
     Promise.all([

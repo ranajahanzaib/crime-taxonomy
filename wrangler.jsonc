@@ -1,0 +1,16 @@
+{
+  // Keep this equal to the GitHub repository name. Workers Builds requires
+  // the dashboard Worker name and this field to match.
+  "name": "crime-taxonomy",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-06",
+  "assets": {
+    "directory": "./apps/web/out",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page",
+  },
+  "observability": {
+    "enabled": true,
+  },
+}

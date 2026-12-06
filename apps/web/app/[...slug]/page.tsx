@@ -1,20 +1,39 @@
 import AmbiguityWorkspace from "@/components/ambiguity-workspace";
 import NibrsWorkspace from "@/components/nibrs-workspace";
 import ResearchWorkspace from "@/components/research-workspace";
+import iucr from "../../public/data/iucr.json";
+import nibrs from "../../public/data/nibrs.json";
+
+const fixedRoutes = [
+  ["explore"],
+  ["crosswalk"],
+  ["crosswalk", "matrix"],
+  ["ambiguities"],
+  ["compare"],
+  ["sources"],
+  ["evidence"],
+  ["changes"],
+  ["methodology"],
+];
+
+export const dynamicParams = false;
+
+export function generateStaticParams() {
+  return [
+    ...fixedRoutes.map((slug) => ({ slug })),
+    ...iucr.map(({ iucr: code }) => ({ slug: ["classification", code] })),
+    { slug: ["nibrs"] },
+    ...nibrs.map(({ code }) => ({ slug: ["nibrs", code] })),
+  ];
+}
 
 export default async function ResearchPage({
   params,
-  searchParams,
 }: {
   params: Promise<{ slug: string[] }>;
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const [{ slug }, query] = await Promise.all([params, searchParams]);
+  const { slug } = await params;
   if (slug[0] === "ambiguities") return <AmbiguityWorkspace />;
   if (slug[0] === "nibrs") return <NibrsWorkspace code={slug[1]} />;
-  const left = typeof query.left === "string" ? query.left : undefined;
-  const right = typeof query.right === "string" ? query.right : undefined;
-  return (
-    <ResearchWorkspace path={slug} initialLeft={left} initialRight={right} />
-  );
+  return <ResearchWorkspace path={slug} />;
 }

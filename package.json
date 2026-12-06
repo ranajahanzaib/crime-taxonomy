@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "pnpm --filter @crime-taxonomy/web dev",
     "build": "pnpm --filter @crime-taxonomy/web build",
+    "deploy:worker": "pnpm build && npx --yes wrangler@4.171.0 deploy",
     "lint": "pnpm --filter @crime-taxonomy/web lint",
     "typecheck": "pnpm --filter @crime-taxonomy/web typecheck"
   }
