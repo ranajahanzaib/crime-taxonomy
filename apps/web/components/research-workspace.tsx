@@ -3,7 +3,7 @@
 import CityDisclaimer from "@/components/city-disclaimer";
 import { ArrowLeft, Download, Search } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 type IUCR = {
   iucr: string;
@@ -20,6 +20,12 @@ type Observation = {
 };
 type Props = { path: string[] };
 const plural = new Intl.NumberFormat("en-US");
+const subscribeToLocation = (callback: () => void) => {
+  window.addEventListener("popstate", callback);
+  return () => window.removeEventListener("popstate", callback);
+};
+const getLocationSearch = () => window.location.search;
+const getServerLocationSearch = () => "";
 
 export default function ResearchWorkspace({ path }: Props) {
   const route = path[0] ?? "";
@@ -27,16 +33,21 @@ export default function ResearchWorkspace({ path }: Props) {
   const [catalog, setCatalog] = useState<IUCR[]>([]);
   const [observations, setObservations] = useState<Observation[]>([]);
   const [q, setQ] = useState("");
-  const [left, setLeft] = useState("0110");
-  const [right, setRight] = useState("0130");
+  const locationSearch = useSyncExternalStore(
+    subscribeToLocation,
+    getLocationSearch,
+    getServerLocationSearch,
+  );
+  const query = new URLSearchParams(locationSearch);
+  const left = query.get("left") ?? "0110";
+  const right = query.get("right") ?? "0130";
 
-  useEffect(() => {
+  const updateComparison = (key: "left" | "right", value: string) => {
     const params = new URLSearchParams(window.location.search);
-    const initialLeft = params.get("left");
-    const initialRight = params.get("right");
-    if (initialLeft) setLeft(initialLeft);
-    if (initialRight) setRight(initialRight);
-  }, []);
+    params.set(key, value);
+    history.replaceState(null, "", `/compare/?${params}`);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  };
 
   useEffect(() => {
     Promise.all([
@@ -335,7 +346,10 @@ export default function ResearchWorkspace({ path }: Props) {
             <div className="compare-picks">
               <label>
                 Classification A
-                <select value={left} onChange={(e) => setLeft(e.target.value)}>
+                <select
+                  value={left}
+                  onChange={(e) => updateComparison("left", e.target.value)}
+                >
                   {catalog.map((d) => (
                     <option key={d.iucr} value={d.iucr}>
                       {d.iucr} · {d.secondary_description}
@@ -347,7 +361,7 @@ export default function ResearchWorkspace({ path }: Props) {
                 Classification B
                 <select
                   value={right}
-                  onChange={(e) => setRight(e.target.value)}
+                  onChange={(e) => updateComparison("right", e.target.value)}
                 >
                   {catalog.map((d) => (
                     <option key={d.iucr} value={d.iucr}>
@@ -391,15 +405,6 @@ export default function ResearchWorkspace({ path }: Props) {
               This comparison presents source attributes side by side. It does
               not infer equivalence, severity, or a legal relationship.
             </p>
-            <button
-              className="research-button"
-              onClick={() => {
-                const params = new URLSearchParams({ left, right });
-                history.replaceState(null, "", `/compare?${params}`);
-              }}
-            >
-              Update shareable comparison URL
-            </button>
           </>
         )}
 
