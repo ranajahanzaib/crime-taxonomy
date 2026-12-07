@@ -196,6 +196,8 @@ cd apps/web && ./node_modules/.bin/next dev -p 3001
 
 Open [http://localhost:3001](http://localhost:3001) in your browser.
 
+See [the deployment guide](docs/deployment.md) for local preview and Cloudflare Workers deployment instructions.
+
 ### 4. Run the Rust Taxonomy API
 
 ```sh
