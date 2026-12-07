@@ -305,6 +305,20 @@ make derive-analysis
 
 Snapshot checksums and retrieval metadata are tracked in `data/manifests/latest.json`.
 
+### Source registry and research limits
+
+| Source | Version or snapshot | Use in this application | Provenance |
+| :-- | :-- | :-- | :-- |
+| City of Chicago IUCR catalog (`c7ck-438e`) | Retrieved 2026-11-29 | Current catalog labels, hierarchy, active status, and index classification | Raw snapshot checksum and retrieval details are recorded in [`data/manifests/latest.json`](data/manifests/latest.json). |
+| Chicago Crimes (`ijzp-q8t2`) | Aggregates retrieved 2026-11-29 | Grouped co-occurrence counts by IUCR, Chicago-published FBI field, and year | Aggregated source snapshot and checksum are recorded in the manifest; individual incident records are not included. |
+| FBI NIBRS User Manual | Release 2025.0; published 2025-06-23 | Federal NIBRS offense names, groups, categories, and definitions | PDF URL, release, checksum, and parser details are recorded in the manifest. |
+
+The Chicago-published FBI field is kept in its own namespace. Its co-occurrence with an IUCR code describes reporting in the Chicago dataset; it does not establish semantic equivalence to FBI Summary Reporting System (SRS) or NIBRS classifications. The FBI SRS catalog is not loaded in this application, and no SRS crosswalk is asserted.
+
+The manifest's retrieval timestamp identifies when a snapshot was acquired. It does not establish when a classification became effective. The checked-in source history does not provide a complete set of authoritative historical releases, so changes between retrieval snapshots must not be presented as official effective-date changes. Dataset contents may be revised by publishers; the City of Chicago's data disclaimer below applies.
+
+These sources support the specific catalog and aggregate analyses described above. Their presence does not imply that every jurisdiction, offense, or historical period is covered or that observed reporting relationships are legally equivalent classifications. Licensing and reuse terms remain those of the source publishers; consult each publisher's current terms before redistributing source material.
+
 ---
 
 ## Official City of Chicago Data Disclaimer
