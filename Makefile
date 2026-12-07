@@ -4,7 +4,7 @@ export SDKROOT ?= /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
 
 PNPM ?= $(CURDIR)/bin/pnpm
 
-.PHONY: setup dev db-up db-migrate ingest refresh derive-analysis validate build test lint format export clean
+.PHONY: setup dev db-up db-migrate ingest refresh derive-analysis validate validate-sources build test lint format export clean
 
 setup:
 	cd ingestion && uv sync --locked
@@ -35,6 +35,9 @@ ingest-docker:
 
 validate:
 	cd ingestion && uv run --locked python -m unittest discover -s tests -v
+
+validate-sources:
+	cd ingestion && uv run --locked python validate_sources.py
 
 dev:
 	docker compose up --build
