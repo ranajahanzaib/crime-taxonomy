@@ -152,6 +152,14 @@ cp .env.example .env
 make setup
 ```
 
+To verify migrations on a clean local PostgreSQL database, run:
+
+```sh
+DATABASE_URL=postgres://crime_taxonomy:local_development_only@localhost:5432/crime_taxonomy sh database/verify-migrations.sh
+```
+
+The check applies migrations twice and verifies the migration record and representative schema objects. CI runs the same check against a disposable PostgreSQL service.
+
 ### 2. Run Tests & Validation
 
 Run all unit tests across the Rust workspace and Python pipeline:
