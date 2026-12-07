@@ -166,6 +166,12 @@ Run code quality linters:
 make lint
 ```
 
+Validate the checked-in normalized source snapshots offline:
+
+```sh
+make validate-sources
+```
+
 ### 3. Build & Run the Web Application
 
 Build the production bundles:
