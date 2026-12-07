@@ -43,3 +43,28 @@ jobs:
       - run: pnpm --filter @crime-taxonomy/web typecheck
       - run: pnpm --filter @crime-taxonomy/web lint
       - run: pnpm --filter @crime-taxonomy/web build
+
+  database:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: crime_taxonomy
+          POSTGRES_USER: crime_taxonomy
+          POSTGRES_PASSWORD: ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U crime_taxonomy -d crime_taxonomy"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install --yes postgresql-client
+      - name: Apply and verify migrations twice
+        env:
+          DATABASE_URL: postgres://crime_taxonomy:ci_password@localhost:5432/crime_taxonomy
+        run: sh database/verify-migrations.sh
