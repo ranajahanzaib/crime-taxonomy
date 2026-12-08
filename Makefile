@@ -4,7 +4,7 @@ export SDKROOT ?= /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
 
 PNPM ?= $(CURDIR)/bin/pnpm
 
-.PHONY: setup dev db-up db-migrate ingest refresh derive-analysis validate validate-sources build test lint format export clean
+.PHONY: setup dev db-up db-migrate ingest refresh derive-analysis validate validate-sources build test lint format format-check export clean
 
 setup:
 	cd ingestion && uv sync --locked
@@ -56,7 +56,11 @@ lint:
 
 format:
 	cargo fmt --all
-	cd ingestion && uv run --locked python -m compileall -q .
+	cd ingestion && uv run --locked ruff format
+
+format-check:
+	cargo fmt --all -- --check
+	cd ingestion && uv run --locked ruff format --check
 
 export:
 	@echo "Use the atlas Export graph JSON control to export the active filtered graph."
