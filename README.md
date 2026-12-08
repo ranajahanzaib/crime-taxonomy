@@ -174,6 +174,13 @@ Run code quality linters:
 make lint
 ```
 
+Format Rust and Python source files, or check formatting without modifying files:
+
+```sh
+make format
+make format-check
+```
+
 Validate the checked-in normalized source snapshots offline:
 
 ```sh

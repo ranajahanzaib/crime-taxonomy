@@ -11,18 +11,28 @@ from pydantic import ValidationError
 
 class IUCRValidationTests(unittest.TestCase):
     def test_preserves_leading_zeroes(self):
-        record = IUCRRecord.model_validate({
-            "iucr": "0110", "primary_description": "HOMICIDE",
-            "secondary_description": "FIRST DEGREE MURDER", "index_code": "I", "active": True,
-        })
+        record = IUCRRecord.model_validate(
+            {
+                "iucr": "0110",
+                "primary_description": "HOMICIDE",
+                "secondary_description": "FIRST DEGREE MURDER",
+                "index_code": "I",
+                "active": True,
+            }
+        )
         self.assertEqual(record.iucr, "0110")
 
     def test_rejects_numeric_codes_that_would_lose_zeroes(self):
         with self.assertRaises(ValidationError):
-            IUCRRecord.model_validate({
-                "iucr": 110, "primary_description": "HOMICIDE",
-                "secondary_description": "FIRST DEGREE MURDER", "index_code": "I", "active": True,
-            })
+            IUCRRecord.model_validate(
+                {
+                    "iucr": 110,
+                    "primary_description": "HOMICIDE",
+                    "secondary_description": "FIRST DEGREE MURDER",
+                    "index_code": "I",
+                    "active": True,
+                }
+            )
 
     def test_official_nibrs_snapshot_has_expected_release_codes(self):
         snapshot = Path(__file__).resolve().parents[2] / "data/normalized/nibrs.json"
@@ -32,7 +42,9 @@ class IUCRValidationTests(unittest.TestCase):
         self.assertEqual(sum(row["group"] == "B" for row in records), 10)
         self.assertEqual(len(records), 81)
         self.assertEqual(by_code["09A"]["name"], "Murder and Nonnegligent Manslaughter")
-        self.assertTrue(by_code["720"]["definition"].startswith("The completion of or attempt"))
+        self.assertTrue(
+            by_code["720"]["definition"].startswith("The completion of or attempt")
+        )
         self.assertEqual(by_code["11B"]["converted_to"], "11A")
         self.assertIsNone(by_code["11B"]["definition"])
         self.assertTrue(all(row["namespace"] == "fbi-nibrs" for row in records))
@@ -62,7 +74,9 @@ class IUCRValidationTests(unittest.TestCase):
 
     def test_invalid_residual_raises_value_error(self):
         catalog = [{"iucr": "0110"}]
-        observations = [{"iucr": "0110", "fbi_code": "01A", "year": 2020, "records": 10}]
+        observations = [
+            {"iucr": "0110", "fbi_code": "01A", "year": 2020, "records": 10}
+        ]
         with self.assertRaises(ValueError):
             build_association_metrics(catalog, observations, {"0110": 5})
 

@@ -1,4 +1,5 @@
 """Validate checked-in normalized snapshots without contacting source APIs."""
+
 from __future__ import annotations
 
 import json
@@ -97,19 +98,33 @@ def validate() -> dict[str, int]:
     missing = validate_records(DATA / "missing_observations.json", MissingObservation)
     manifest = load_json(MANIFEST)
     if not isinstance(manifest, dict) or not isinstance(manifest.get("sources"), dict):
-        raise ValueError("data/manifests/latest.json: expected an object with a sources object")
+        raise ValueError(
+            "data/manifests/latest.json: expected an object with a sources object"
+        )
     for record in catalog:
         if len(record.iucr) != 4:
-            raise ValueError(f"IUCR code must remain a four-character string: {record.iucr!r}")
+            raise ValueError(
+                f"IUCR code must remain a four-character string: {record.iucr!r}"
+            )
     codes = [record.code for record in nibrs]
     if len(codes) != len(set(codes)):
         raise ValueError("data/normalized/nibrs.json: duplicate offense codes")
     if len(catalog) != len(metrics):
-        raise ValueError("IUCR catalog and association metrics have different record counts")
-    return {"iucr": len(catalog), "observations": len(observations), "nibrs": len(nibrs),
-            "association_metrics": len(metrics), "missing_observations": len(missing)}
+        raise ValueError(
+            "IUCR catalog and association metrics have different record counts"
+        )
+    return {
+        "iucr": len(catalog),
+        "observations": len(observations),
+        "nibrs": len(nibrs),
+        "association_metrics": len(metrics),
+        "missing_observations": len(missing),
+    }
 
 
 if __name__ == "__main__":
     counts = validate()
-    print("Normalized source snapshots valid: " + ", ".join(f"{name}={count}" for name, count in counts.items()))
+    print(
+        "Normalized source snapshots valid: "
+        + ", ".join(f"{name}={count}" for name, count in counts.items())
+    )
