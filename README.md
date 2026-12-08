@@ -341,13 +341,13 @@ make derive-analysis
 
 Snapshot checksums and retrieval metadata are tracked in `data/manifests/latest.json`.
 
-Generate reproducible CSV exports of the normalized IUCR catalog, observed associations, missing FBI-field observations, association metrics, and versioned NIBRS offense definitions:
+Generate reproducible CSV exports and a JSON snapshot bundle containing the normalized IUCR catalog, observed associations, missing FBI-field observations, association metrics, and versioned NIBRS offense definitions:
 
 ```sh
 make export
 ```
 
-The CSV files and their provenance manifest are written to `data/exports/`. The NIBRS export preserves each offense code as a string and includes its release, namespace, definition, and source URL.
+The CSV files, `taxonomy_snapshot.json`, and their provenance manifest are written to `data/exports/`. The JSON bundle contains all five normalized datasets, the source manifest and checksums, plus relationship scope notes. The NIBRS export preserves each offense code as a string and includes its release, namespace, definition, and source URL.
 The missing FBI-field export is a separate observation denominator, not a semantic crosswalk or evidence that a cross-system mapping is absent.
 
 ### Source registry and research limits
