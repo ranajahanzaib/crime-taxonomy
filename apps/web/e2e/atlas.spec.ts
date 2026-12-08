@@ -30,6 +30,16 @@ test("atlas table selection works with Enter and Space", async ({ page }) => {
   await expect(page.getByText("Chicago IUCR classification")).toBeVisible();
 });
 
+test("label density slider exposes its name and current percentage", async ({ page }) => {
+  await page.goto("/");
+
+  const slider = page.getByRole("slider", { name: "Label density" });
+  await expect(slider).toHaveAttribute("aria-valuetext", "38 percent");
+  await slider.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(slider).toHaveAttribute("aria-valuetext", "39 percent");
+});
+
 test("Escape closes the atlas table and returns focus to its toggle", async ({ page }) => {
   await page.goto("/");
   const tableToggle = page.getByRole("button", { name: "Browse classifications as a table" });
