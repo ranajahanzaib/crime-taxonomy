@@ -35,6 +35,7 @@ export default function Atlas() {
   const [leftOpen, setLeftOpen] = useState(false);
   const [rightOpen, setRightOpen] = useState(false);
   const [tableOpen, setTableOpen] = useState(false);
+  const tableToggleRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     Promise.all([fetch("/data/iucr.json").then(r => r.json()), fetch("/data/observations.json").then(r => r.json()), fetch("/data/manifest.json").then(r => r.json())])
@@ -127,9 +128,23 @@ export default function Atlas() {
   const searchNodes = query.trim() ? displayed.nodes.slice(0, 8) : [];
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); document.getElementById("atlas-search")?.focus(); } if (e.key === "Escape") { setSelected(null); setQuery(""); setRightOpen(false); } };
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        document.getElementById("atlas-search")?.focus();
+      }
+      if (e.key === "Escape") {
+        setSelected(null);
+        setQuery("");
+        setRightOpen(false);
+        if (tableOpen) {
+          setTableOpen(false);
+          requestAnimationFrame(() => tableToggleRef.current?.focus());
+        }
+      }
+    };
     window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [tableOpen]);
 
   function exportData() {
     const payload = { generated_at: new Date().toISOString(), provenance: "Chicago Data Portal; see data/manifest.json", nodes: displayed.nodes.map(n => ({ id: n.id, kind: n.kind, label: n.label })), relationships: displayed.links.map(l => ({ ...l, semantics: l.kind === "observed" ? "Chicago crime records share these codes; this is not an equivalence assertion." : "Catalog primary-description membership." })) };
@@ -240,7 +255,7 @@ export default function Atlas() {
         </svg>
         {tableOpen&&<div className="atlas-table-overlay"><div className="table-heading"><div><div className="eyebrow">Accessible classification list</div><div className="table-sub">Current Chicago IUCR catalog · {displayed.nodes.filter(n=>n.kind==="iucr").length} shown</div></div><button className="close-button" aria-label="Close classification table" onClick={()=>setTableOpen(false)}><X size={16}/></button></div><table><thead><tr><th scope="col">IUCR</th><th scope="col">Primary description</th><th scope="col">Secondary description</th><th scope="col">Index</th><th scope="col">Status</th></tr></thead><tbody>{displayed.nodes.filter(n=>n.kind==="iucr").map(n=><tr key={n.id} onClick={()=>openSelection(n)}><td className="mono"><button className="table-code-button" aria-label={`Inspect IUCR ${n.label}: ${n.record?.secondary_description}`} onClick={e=>{e.stopPropagation();openSelection(n)}}>{n.label}</button></td><td>{n.record?.primary_description}</td><td>{n.record?.secondary_description}</td><td>{n.record?.index_code}</td><td>{n.record?.active?"Active":"Inactive"}</td></tr>)}</tbody></table></div>}
         <div className="graph-legend"><span className="legend-item"><span className="swatch" style={{background:"var(--lime)"}}/> IUCR code</span><span className="legend-item"><span className="swatch" style={{background:"var(--cyan)"}}/> Chicago FBI field</span><span className="legend-item"><span className="legend-line"/> Catalog family</span><span className="legend-item"><span className="legend-dash"/> Observed in records</span></div>
-        <div className="graph-tools"><button className="toolbtn" title="Zoom in" aria-label="Zoom in" onClick={()=>setZoom(z=>Math.min(2.4,z*1.15))}><Plus size={15}/></button><button className="toolbtn" title="Zoom out" aria-label="Zoom out" onClick={()=>setZoom(z=>Math.max(.55,z/1.15))}><Minus size={15}/></button><button className="toolbtn" title="Fit graph" aria-label="Fit graph" onClick={()=>{setZoom(.86);setPan({x:0,y:0})}}><Crosshair size={14}/></button><button className={`toolbtn ${tableOpen?"on":""}`} title="Browse classifications as a table" aria-label="Browse classifications as a table" aria-pressed={tableOpen} onClick={()=>setTableOpen(!tableOpen)}><List size={14}/></button><button className="toolbtn" title="Export graph as SVG" aria-label="Export graph as SVG" onClick={exportSvg}><Download size={14}/></button><button className="toolbtn" title="Export graph as JSON" aria-label="Export graph as JSON" onClick={exportData}><Download size={14}/></button><button className="toolbtn" title="Show selection details" aria-label="Show selection details" onClick={()=>setRightOpen(!rightOpen)}><Layers3 size={14}/></button></div>
+        <div className="graph-tools"><button className="toolbtn" title="Zoom in" aria-label="Zoom in" onClick={()=>setZoom(z=>Math.min(2.4,z*1.15))}><Plus size={15}/></button><button className="toolbtn" title="Zoom out" aria-label="Zoom out" onClick={()=>setZoom(z=>Math.max(.55,z/1.15))}><Minus size={15}/></button><button className="toolbtn" title="Fit graph" aria-label="Fit graph" onClick={()=>{setZoom(.86);setPan({x:0,y:0})}}><Crosshair size={14}/></button><button ref={tableToggleRef} className={`toolbtn ${tableOpen?"on":""}`} title="Browse classifications as a table" aria-label="Browse classifications as a table" aria-pressed={tableOpen} onClick={()=>setTableOpen(!tableOpen)}><List size={14}/></button><button className="toolbtn" title="Export graph as SVG" aria-label="Export graph as SVG" onClick={exportSvg}><Download size={14}/></button><button className="toolbtn" title="Export graph as JSON" aria-label="Export graph as JSON" onClick={exportData}><Download size={14}/></button><button className="toolbtn" title="Show selection details" aria-label="Show selection details" onClick={()=>setRightOpen(!rightOpen)}><Layers3 size={14}/></button></div>
       </section>
       <aside className={`side right ${rightOpen?"open":""}`}>
         <div className="selection-header"><p className="section-label" style={{margin:0}}>Classification inspector</p><button className="close-button" aria-label="Close inspector" onClick={()=>{setRightOpen(false);setSelected(null)}}><X size={15}/></button></div>

@@ -30,6 +30,19 @@ test("atlas table selection works with Enter and Space", async ({ page }) => {
   await expect(page.getByText("Chicago IUCR classification")).toBeVisible();
 });
 
+test("Escape closes the atlas table and returns focus to its toggle", async ({ page }) => {
+  await page.goto("/");
+  const tableToggle = page.getByRole("button", { name: "Browse classifications as a table" });
+  await tableToggle.click();
+
+  const firstSelection = page.getByRole("button", { name: /^Inspect IUCR / }).first();
+  await firstSelection.focus();
+  await page.keyboard.press("Escape");
+
+  await expect(page.getByRole("table")).toBeHidden();
+  await expect(tableToggle).toBeFocused();
+});
+
 test("atlas exports the current graph as a documented SVG", async ({ page }) => {
   await page.goto("/");
 
