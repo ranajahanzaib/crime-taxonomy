@@ -38,6 +38,26 @@ METRIC_COLUMNS = (
     "dominant_code_year_stability",
     "years_with_usable_code",
 )
+NIBRS_REQUIRED_COLUMNS = (
+    "namespace",
+    "release",
+    "code",
+    "name",
+    "group",
+    "category",
+    "crime_against",
+    "federal_tribal_only",
+    "definition",
+    "definition_section",
+    "official_definition_available",
+    "source_url",
+)
+NIBRS_COLUMNS = (
+    *NIBRS_REQUIRED_COLUMNS,
+    "converted_to",
+    "source_note",
+    "status",
+)
 
 
 def read_json(path: Path) -> Any:
@@ -107,6 +127,7 @@ def main() -> None:
     catalog = read_rows("iucr.json", CATALOG_COLUMNS)
     observations = read_rows("observations.json", OBSERVATION_COLUMNS)
     metrics = read_rows("association_metrics.json", METRIC_COLUMNS)
+    nibrs = read_rows("nibrs.json", NIBRS_REQUIRED_COLUMNS)
     source_manifest = read_json(SOURCE_MANIFEST)
     if not isinstance(source_manifest, dict) or not isinstance(source_manifest.get("sources"), dict):
         raise ValueError("data/manifests/latest.json must contain a sources object")
@@ -120,12 +141,16 @@ def main() -> None:
     for index, row in enumerate(metrics):
         if not isinstance(row["iucr"], str):
             raise ValueError(f"Association metric record {index} IUCR code must remain a string")
+    for index, row in enumerate(nibrs):
+        if not isinstance(row["code"], str):
+            raise ValueError(f"NIBRS record {index} offense code must remain a string")
 
     OUTPUT.mkdir(parents=True, exist_ok=True)
     outputs = {
         "iucr_catalog.csv": csv_payload(catalog, CATALOG_COLUMNS),
         "observed_associations.csv": csv_payload(observations, OBSERVATION_COLUMNS),
         "association_metrics.csv": csv_payload(metrics, METRIC_COLUMNS),
+        "nibrs_offenses.csv": csv_payload(nibrs, NIBRS_COLUMNS),
     }
     manifest = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -136,6 +161,7 @@ def main() -> None:
             "iucr_catalog.csv": {"records": len(catalog), "fields": list(CATALOG_COLUMNS)},
             "observed_associations.csv": {"records": len(observations), "fields": list(OBSERVATION_COLUMNS)},
             "association_metrics.csv": {"records": len(metrics), "fields": list(METRIC_COLUMNS)},
+            "nibrs_offenses.csv": {"records": len(nibrs), "fields": list(NIBRS_COLUMNS)},
         },
     }
     outputs["manifest.json"] = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
