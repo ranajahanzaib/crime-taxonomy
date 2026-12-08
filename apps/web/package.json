@@ -7,7 +7,8 @@
     "build": "next build --webpack",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "generate:api-types": "openapi-typescript ../../docs/openapi.yaml -o lib/api-types.generated.ts"
   },
   "dependencies": {
     "@tailwindcss/postcss": "latest",
@@ -28,6 +29,7 @@
     "@typescript/native": "npm:typescript@^7.0.2",
     "eslint": "latest",
     "eslint-config-next": "latest",
+    "openapi-typescript": "^7.13.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2"
   }
 }

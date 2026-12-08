@@ -174,6 +174,14 @@ Run code quality linters:
 make lint
 ```
 
+Regenerate the web API types after updating the OpenAPI contract:
+
+```bash
+pnpm --filter @crime-taxonomy/web generate:api-types
+```
+
+CI runs this command and checks that the generated file is committed in sync with [`docs/openapi.yaml`](docs/openapi.yaml).
+
 Pull requests to `main` also run dependency review against changed manifests and lockfiles. The check blocks newly introduced high and critical severity vulnerabilities.
 
 Format Rust and Python source files, or check formatting without modifying files:
