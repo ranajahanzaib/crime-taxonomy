@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import httpx
 import polars as pl
 from pydantic import BaseModel, ConfigDict, Field
+
 from analysis import build_association_metrics
 from nibrs import NIBRS_MANUAL_URL, parse_nibrs_pdf
 
@@ -107,7 +107,7 @@ def get_bytes(client: httpx.Client, url: str) -> bytes:
 
 
 def main() -> None:
-    retrieved = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    retrieved = datetime.now(UTC).isoformat(timespec="seconds")
     headers = {"User-Agent": "CrimeTaxonomy/0.1 (reproducible public-data research)"}
     with httpx.Client(timeout=90, headers=headers) as client:
         metadata_url = f"https://data.cityofchicago.org/api/views/{CATALOG_ID}.json"

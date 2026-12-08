@@ -4,9 +4,10 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from ingest import IUCRRecord
-from analysis import build_association_metrics
 from pydantic import ValidationError
+
+from analysis import build_association_metrics
+from ingest import IUCRRecord
 
 
 class IUCRValidationTests(unittest.TestCase):

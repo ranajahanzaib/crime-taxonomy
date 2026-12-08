@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import httpx
 import polars as pl
@@ -24,7 +24,7 @@ def main() -> None:
     catalog = json.loads((NORMALIZED / "iucr.json").read_text())
     observations = json.loads((NORMALIZED / "observations.json").read_text())
     url = f"https://data.cityofchicago.org/resource/{CRIMES_ID}.json"
-    retrieved = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    retrieved = datetime.now(UTC).isoformat(timespec="seconds")
     with httpx.Client(
         timeout=90,
         headers={"User-Agent": "CrimeTaxonomy/0.1 (reproducible public-data research)"},

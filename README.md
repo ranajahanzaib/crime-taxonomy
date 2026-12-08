@@ -174,6 +174,8 @@ Run code quality linters:
 make lint
 ```
 
+This includes Ruff checks for the ingestion code, Clippy for Rust, and ESLint for the web application.
+
 Regenerate the web API types after updating the OpenAPI contract:
 
 ```bash

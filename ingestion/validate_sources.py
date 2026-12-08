@@ -80,7 +80,7 @@ def load_json(path: Path) -> Any:
 def validate_records(path: Path, model: type[BaseModel]) -> list[BaseModel]:
     rows = load_json(path)
     if not isinstance(rows, list):
-        raise ValueError(f"{path.relative_to(ROOT)}: expected a JSON array")
+        raise TypeError(f"{path.relative_to(ROOT)}: expected a JSON array")
     validated = []
     for index, row in enumerate(rows):
         try:
@@ -98,7 +98,7 @@ def validate() -> dict[str, int]:
     missing = validate_records(DATA / "missing_observations.json", MissingObservation)
     manifest = load_json(MANIFEST)
     if not isinstance(manifest, dict) or not isinstance(manifest.get("sources"), dict):
-        raise ValueError(
+        raise TypeError(
             "data/manifests/latest.json: expected an object with a sources object"
         )
     for record in catalog:
