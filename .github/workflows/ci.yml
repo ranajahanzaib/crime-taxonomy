@@ -45,6 +45,19 @@ jobs:
       - run: pnpm --filter @crime-taxonomy/web lint
       - run: pnpm --filter @crime-taxonomy/web build
 
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @crime-taxonomy/web build
+      - run: pnpm --filter @crime-taxonomy/web exec playwright install --with-deps chromium
+      - run: pnpm --filter @crime-taxonomy/web test:e2e
+
   database:
     runs-on: ubuntu-latest
     services:
