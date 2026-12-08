@@ -116,6 +116,13 @@ export default function Atlas() {
   }, [nodesAndLinks, query]);
   const selectedPairCount = selected?.kind === "iucr" ? [...observedCounts.keys()].filter(k => k.startsWith(`${selected.label}|`)).length : 0;
   const selectedObserved = selected?.kind === "iucr" ? observations.filter(o => o.iucr === selected.label).reduce((n, o) => n + o.records, 0) : 0;
+  const selectionAnnouncement = selected?.kind === "iucr"
+    ? `Selected IUCR ${selected.label}, ${selected.record?.secondary_description ?? ""}, primary description ${selected.record?.primary_description ?? ""}.`
+    : selected?.kind === "chicago_fbi"
+      ? `Selected Chicago-published FBI field ${selected.label}.`
+      : selected?.kind === "family"
+        ? `Selected IUCR primary description ${selected.label}, ${selected.total ?? 0} codes.`
+        : "";
   const searchNodes = query.trim() ? displayed.nodes.slice(0, 8) : [];
 
   useEffect(() => {
@@ -135,6 +142,7 @@ export default function Atlas() {
   const openSelection = (node: Node) => { setSelected(node); setRightOpen(true); };
 
   return <main className="app">
+    <div className="sr-only" aria-live="polite" aria-atomic="true">{selectionAnnouncement}</div>
     <header className="topbar">
       <button className="mobile-menu" aria-label="Open graph controls" onClick={() => setLeftOpen(!leftOpen)}><Menu size={17}/></button>
       <div className="brand"><div className="brandmark"/><div><strong>Crime Taxonomy</strong><small>Classification atlas</small></div></div>

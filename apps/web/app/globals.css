@@ -600,6 +600,18 @@ button {
     animation-iteration-count: 1 !important;
   }
 }
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
 .research-page {
   min-height: 100dvh;
   background: radial-gradient(ellipse at 50% 0%, #171b21 0%, #0b0d10 48%);
