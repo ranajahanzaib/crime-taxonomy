@@ -291,6 +291,14 @@ curl -s http://127.0.0.1:8080/api/v1/metadata | jq .
 # }
 ```
 
+### Database architecture and current limits
+
+PostgreSQL is the persistence target for versioned classifications, source snapshots, observations, mappings, evidence, reviews, and graph metadata. The current foundation migration defines these normalized tables and indexes. The Rust API connects to PostgreSQL when `DATABASE_URL` is configured; without it, health and metadata are available, while database-backed routes report that the database is unavailable. The checked-in JSON snapshots served by the static web application are produced by the Python ingestion pipeline and are not automatically loaded into PostgreSQL.
+
+The current API exposes health, readiness, metadata, systems, classification lookup/search, and empty-graph statistics. Most taxonomy traversal, crosswalk, evidence, analytical, comparison, and export endpoints described in the project plan are not implemented yet. Do not treat the API as a complete database-backed version of every atlas view.
+
+The Changes route reports when no comparable release history is loaded. At present, the repository has no second authoritative, versioned IUCR source release suitable for a valid comparison, so the application does not claim classification changes or effective dates from retrieval snapshots. See the [source registry and research limits](#source-registry-and-research-limits) for details.
+
 ---
 
 ## Data Pipeline & Provenance
