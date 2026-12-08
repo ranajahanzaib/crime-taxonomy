@@ -219,6 +219,13 @@ async fn graph_health() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "engine": "taxonomy-core", "statistics": graph.statistics() }))
 }
 
+async fn openapi() -> impl IntoResponse {
+    (
+        [(CONTENT_TYPE, "application/yaml; charset=utf-8")],
+        include_str!("../../../docs/openapi.yaml"),
+    )
+}
+
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt()
@@ -239,6 +246,7 @@ async fn main() {
         .allow_methods([Method::GET])
         .allow_headers([CONTENT_TYPE]);
     let app = Router::new()
+        .route("/api/openapi.yaml", get(openapi))
         .route("/api/v1/health", get(health))
         .route("/api/v1/ready", get(ready))
         .route("/api/v1/metadata", get(metadata))

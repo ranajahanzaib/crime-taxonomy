@@ -1,0 +1,282 @@
+openapi: 3.1.0
+info:
+  title: Crime Taxonomy API
+  version: 0.1.0
+  description: >-
+    Current Axum API surface for health, metadata, systems, classification
+    lookup/search, and graph statistics. Classification namespaces remain
+    distinct; observed associations do not imply semantic equivalence.
+servers:
+  - url: http://localhost:8080
+paths:
+  /api/v1/health:
+    get:
+      operationId: getHealth
+      summary: Check API process health
+      responses:
+        '200':
+          description: API process is running.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+  /api/v1/ready:
+    get:
+      operationId: getReadiness
+      summary: Check database readiness
+      responses:
+        '200':
+          description: Database connection is ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+  /api/v1/metadata:
+    get:
+      operationId: getMetadata
+      summary: Describe API semantics and namespaces
+      responses:
+        '200':
+          description: API metadata.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Metadata'
+  /api/v1/systems:
+    get:
+      operationId: listSystems
+      summary: List persisted classification systems
+      responses:
+        '200':
+          description: Classification systems.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/System'
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/classifications:
+    get:
+      operationId: listClassifications
+      summary: Search or list persisted classifications
+      parameters:
+        - name: system_id
+          in: query
+          schema: { type: string }
+        - name: release_id
+          in: query
+          schema: { type: string }
+        - name: q
+          in: query
+          description: Exact code, exact label, full-text, or trigram search.
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: Clamped to 1 through 100; defaults to 50.
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: offset
+          in: query
+          description: Negative values are treated as zero.
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Paginated classification results.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClassificationPage'
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/search:
+    get:
+      operationId: searchClassifications
+      summary: Search persisted classifications
+      description: Uses the same search and pagination behavior as the classifications endpoint.
+      parameters:
+        - name: system_id
+          in: query
+          schema: { type: string }
+        - name: release_id
+          in: query
+          schema: { type: string }
+        - name: q
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Paginated classification results.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClassificationPage'
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/classifications/{id}:
+    get:
+      operationId: getClassification
+      summary: Retrieve the latest persisted version of a classification
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Classification detail.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Classification'
+        '404':
+          description: Classification was not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/graph/statistics:
+    get:
+      operationId: getGraphStatistics
+      summary: Return taxonomy graph engine statistics
+      description: The current service constructs an empty graph for this response.
+      responses:
+        '200':
+          description: Empty graph statistics.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [engine, statistics]
+                properties:
+                  engine:
+                    type: string
+                    const: taxonomy-core
+                  statistics:
+                    $ref: '#/components/schemas/GraphStatistics'
+components:
+  schemas:
+    Health:
+      type: object
+      required: [status, service, version]
+      properties:
+        status: { type: string }
+        service: { type: string, const: crime-taxonomy-api }
+        version: { type: string }
+    Metadata:
+      type: object
+      required: [api_version, graph_engine, database_configured, namespaces, relationship_semantics]
+      properties:
+        api_version: { type: string, const: v1 }
+        graph_engine: { type: string, const: taxonomy-core }
+        database_configured: { type: boolean }
+        namespaces:
+          type: array
+          items: { type: string }
+        relationship_semantics: { type: string }
+    System:
+      type: object
+      required: [id, name, authority, namespace_note]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        authority: { type: string }
+        namespace_note: { type: string }
+    Classification:
+      type: object
+      required: [id, system_id, release_id, code, label, description, active, attributes]
+      properties:
+        id: { type: string }
+        system_id: { type: string }
+        release_id: { type: string }
+        code: { type: string }
+        label: { type: string }
+        description: { type: [string, 'null'] }
+        active: { type: [boolean, 'null'] }
+        attributes:
+          type: object
+          additionalProperties: true
+    ClassificationPage:
+      type: object
+      required: [items, limit, offset]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Classification' }
+        limit: { type: integer }
+        offset: { type: integer }
+    GraphStatistics:
+      type: object
+      required: [classifications, relationships, hierarchy_relationships, mapping_relationships, accepted_mappings, connected_components, hierarchy_cycles, orphan_classifications]
+      properties:
+        classifications: { type: integer }
+        relationships: { type: integer }
+        hierarchy_relationships: { type: integer }
+        mapping_relationships: { type: integer }
+        accepted_mappings: { type: integer }
+        connected_components: { type: integer }
+        hierarchy_cycles: { type: integer }
+        orphan_classifications: { type: integer }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
