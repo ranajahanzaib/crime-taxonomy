@@ -35,6 +35,7 @@ export default function Atlas() {
   const [leftOpen, setLeftOpen] = useState(false);
   const [rightOpen, setRightOpen] = useState(false);
   const [tableOpen, setTableOpen] = useState(false);
+  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
   const tableToggleRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -224,10 +225,47 @@ export default function Atlas() {
   }
 
   const nodeMap = new Map(displayed.nodes.map(n => [n.id, n]));
+  const activeGraphNodeId = displayed.nodes.some(n => n.id === focusedNodeId)
+    ? focusedNodeId
+    : displayed.nodes[0]?.id;
   const layoutSelection = (next: Layout) => { setLayout(next); setPan({ x: 0, y: 0 }); };
   const canvasMouseDown = (e: React.MouseEvent<SVGSVGElement>) => { if (e.target === e.currentTarget) setDrag({ x: e.clientX, y: e.clientY, px: pan.x, py: pan.y }); };
   const canvasMouseMove = (e: React.MouseEvent<SVGSVGElement>) => { if (drag) setPan({ x: drag.px + e.clientX - drag.x, y: drag.py + e.clientY - drag.y }); };
   const openSelection = (node: Node) => { setSelected(node); setRightOpen(true); };
+  const focusGraphNode = (node: Node) => {
+    setFocusedNodeId(node.id);
+    const elements = graphSvgRef.current?.querySelectorAll<SVGGElement>("[data-node-id]");
+    [...(elements ?? [])].find(element => element.dataset.nodeId === node.id)?.focus();
+  };
+  const handleGraphNodeKeyDown = (event: React.KeyboardEvent<SVGGElement>, node: Node) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      openSelection(node);
+      return;
+    }
+
+    const directionalKey = event.key === "ArrowRight" || event.key === "ArrowLeft" || event.key === "ArrowUp" || event.key === "ArrowDown";
+    if (directionalKey) {
+      event.preventDefault();
+      const direction = event.key === "ArrowRight" ? "right" : event.key === "ArrowLeft" ? "left" : event.key === "ArrowUp" ? "up" : "down";
+      const candidates = displayed.nodes.filter(candidate => candidate.id !== node.id).map(candidate => {
+        const dx = candidate.x - node.x;
+        const dy = candidate.y - node.y;
+        const forward = direction === "right" ? dx : direction === "left" ? -dx : direction === "down" ? dy : -dy;
+        const perpendicular = direction === "right" || direction === "left" ? Math.abs(dy) : Math.abs(dx);
+        return { candidate, forward, score: forward + perpendicular * 2 };
+      }).filter(candidate => candidate.forward > 0).sort((a, b) => a.score - b.score);
+      const next = candidates[0]?.candidate;
+      if (next) focusGraphNode(next);
+      return;
+    }
+
+    if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      const next = event.key === "Home" ? displayed.nodes[0] : displayed.nodes[displayed.nodes.length - 1];
+      if (next) focusGraphNode(next);
+    }
+  };
 
   return <main className="app">
     <div className="sr-only" aria-live="polite" aria-atomic="true">{selectionAnnouncement}</div>
@@ -249,10 +287,11 @@ export default function Atlas() {
       <section className="graph-stage" aria-label="Interactive classification graph">
         <div className="graph-head"><div className="eyebrow">Classification universe · Chicago</div><h1 className="graph-title">The classification atlas</h1><div className="graph-sub">Explore {catalog.length || "…"} IUCR codes and observed links to Chicago-published FBI codes.</div></div>
         {catalog.length===0?<div className="no-data">Loading official source snapshot…</div>:null}
-        <svg ref={graphSvgRef} className="graph-canvas" viewBox="0 0 1040 700" role="img" aria-label="Interactive graph of Chicago IUCR classifications and observed Chicago-published FBI code associations" onMouseDown={canvasMouseDown} onMouseMove={canvasMouseMove} onMouseUp={()=>setDrag(null)} onMouseLeave={()=>setDrag(null)} onWheel={e=>{e.preventDefault();setZoom(z=>Math.min(2.4,Math.max(.55,z*(e.deltaY<0?1.08:.92))))}} style={{touchAction:"none"}}>
+        <svg ref={graphSvgRef} className="graph-canvas" viewBox="0 0 1040 700" role="group" aria-label="Interactive graph of Chicago IUCR classifications and observed Chicago-published FBI code associations" aria-describedby="graph-keyboard-instructions" onMouseDown={canvasMouseDown} onMouseMove={canvasMouseMove} onMouseUp={()=>setDrag(null)} onMouseLeave={()=>setDrag(null)} onWheel={e=>{e.preventDefault();setZoom(z=>Math.min(2.4,Math.max(.55,z*(e.deltaY<0?1.08:.92))))}} style={{touchAction:"none"}}>
+          <desc id="graph-keyboard-instructions">Use the arrow keys to move focus to the nearest graph node in that direction. Home and End move to the first and last visible nodes. Press Enter or Space to inspect a node.</desc>
           <g transform={`translate(${pan.x} ${pan.y}) translate(520 350) scale(${zoom}) translate(-520 -350)`}>
             {displayed.links.map((l,i)=>{const a=nodeMap.get(l.source),b=nodeMap.get(l.target);if(!a||!b)return null;const isObserved=l.kind==="observed";const active=selected&&(selected.id===a.id||selected.id===b.id);return <path key={`${l.source}-${l.target}-${i}`} d={`M${a.x},${a.y} Q${(a.x+b.x)/2},${(a.y+b.y)/2+(isObserved?-14:5)} ${b.x},${b.y}`} fill="none" stroke={isObserved?"#54e3da":"#535b66"} strokeWidth={active?1.5:isObserved?.8:.55} strokeDasharray={isObserved?"3 4":undefined} opacity={selected?(active?.78:.055):(isObserved?.18:.24)} />;})}
-            {displayed.nodes.map(n=>{const isSelected=selected?.id===n.id;const isFamily=n.kind==="family",isFbi=n.kind==="chicago_fbi";const size=isFamily?5.8:isFbi?4.6:2.7;const near=selected&&(selected.id===n.id||displayed.links.some(l=>(l.source===selected.id&&l.target===n.id)||(l.target===selected.id&&l.source===n.id)));const match=query.trim()&&(`${n.label} ${n.record?.secondary_description??""}`.toLowerCase().includes(query.toLowerCase()));const showLabel=isFamily||isFbi||isSelected||match||(labelDensity>60&&n.kind==="iucr"&&parseInt(n.label.slice(-1),10)===0);return <g key={n.id} onClick={e=>{e.stopPropagation();openSelection(n)}} onDoubleClick={e=>{e.stopPropagation();setSelected(n);setPan({x:520-n.x,y:350-n.y});setZoom(1.5)}} tabIndex={0} role="button" aria-label={`${n.kind===`iucr`?`IUCR ${n.label}: ${n.record?.secondary_description}`:n.label}`} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();openSelection(n)}}} style={{cursor:"pointer",opacity:selected?(near?1:.2):query?(showLabel?1:.24):1}}>
+            {displayed.nodes.map(n=>{const isSelected=selected?.id===n.id;const isFamily=n.kind==="family",isFbi=n.kind==="chicago_fbi";const size=isFamily?5.8:isFbi?4.6:2.7;const near=selected&&(selected.id===n.id||displayed.links.some(l=>(l.source===selected.id&&l.target===n.id)||(l.target===selected.id&&l.source===n.id)));const match=query.trim()&&(`${n.label} ${n.record?.secondary_description??""}`.toLowerCase().includes(query.toLowerCase()));const showLabel=isFamily||isFbi||isSelected||match||(labelDensity>60&&n.kind==="iucr"&&parseInt(n.label.slice(-1),10)===0);return <g key={n.id} data-node-id={n.id} onFocus={()=>setFocusedNodeId(n.id)} onClick={e=>{e.stopPropagation();openSelection(n)}} onDoubleClick={e=>{e.stopPropagation();setSelected(n);setPan({x:520-n.x,y:350-n.y});setZoom(1.5)}} tabIndex={activeGraphNodeId===n.id?0:-1} role="button" aria-label={`${n.kind===`iucr`?`IUCR ${n.label}: ${n.record?.secondary_description}`:n.label}`} onKeyDown={e=>handleGraphNodeKeyDown(e,n)} style={{cursor:"pointer",opacity:selected?(near?1:.2):query?(showLabel?1:.24):1}}>
               {isSelected&&<circle cx={n.x} cy={n.y} r={size+6} fill="none" stroke="#c4f96b" strokeWidth="1" opacity=".8"/>}
               <circle cx={n.x} cy={n.y} r={size} fill={n.kind==="iucr"&&!n.record?.active?"#171a20":n.color} stroke={n.kind==="chicago_fbi"?"#54e3da":n.kind==="iucr"&&!n.record?.active?"#65707c":n.color} strokeWidth={isFamily?1.3:1} opacity={isFamily?.95:isFbi?.78:.88}/>
               {showLabel&&<text x={n.x+(isFamily?10:8)} y={n.y+3} fill={isSelected?"#f0f2f5":isFamily?"#d5d9df":isFbi?"#9da6b2":"#aeb5be"} fontSize={isFamily?9:isFbi?8:7} fontFamily={n.kind==="iucr"?"monospace":"Arial"}>{isFamily?n.label:n.kind==="iucr"?`${n.label}  ${n.record?.secondary_description}`:`${n.label} · Chicago FBI`}</text>}
