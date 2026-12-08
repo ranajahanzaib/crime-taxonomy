@@ -63,7 +63,7 @@ format-check:
 	cd ingestion && uv run --locked ruff format --check
 
 export:
-	@echo "Use the atlas Export graph JSON control to export the active filtered graph."
+	python3 scripts/export_csv.py
 
 clean:
 	rm -rf apps/web/.next target
