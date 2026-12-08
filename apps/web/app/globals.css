@@ -590,6 +590,17 @@ button {
 .atlas-table-overlay td:first-child {
   color: var(--lime);
 }
+.table-code-button {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

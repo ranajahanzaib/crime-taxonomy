@@ -13,6 +13,22 @@ test("atlas opens the accessible catalog and selects a classification", async ({
   await expect(page.getByText("Chicago IUCR classification")).toBeVisible();
 });
 
+test("atlas table selection works with Enter and Space", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Browse classifications as a table" }).click();
+
+  const firstSelection = page.getByRole("button", { name: /^Inspect IUCR / }).first();
+  await expect(firstSelection).toBeVisible();
+  await firstSelection.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Chicago IUCR classification")).toBeVisible();
+
+  await page.getByRole("button", { name: "Close inspector" }).click();
+  await firstSelection.focus();
+  await page.keyboard.press("Space");
+  await expect(page.getByText("Chicago IUCR classification")).toBeVisible();
+});
+
 test("core research routes render their page heading", async ({ page }) => {
   for (const route of ["/explore", "/crosswalk", "/crosswalk/matrix", "/ambiguities"]) {
     const response = await page.goto(route);
