@@ -6,7 +6,8 @@
     "dev": "next dev --webpack --hostname 0.0.0.0 --port ${PORT:-3001}",
     "build": "next build --webpack",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@tailwindcss/postcss": "latest",
@@ -19,6 +20,7 @@
     "tailwindcss": "latest"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/d3-force": "latest",
     "@types/node": "latest",
     "@types/react": "latest",

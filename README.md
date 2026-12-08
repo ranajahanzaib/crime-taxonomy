@@ -187,6 +187,12 @@ Validate the checked-in normalized source snapshots offline:
 make validate-sources
 ```
 
+Run the browser smoke tests locally (install Chromium once with `pnpm --filter @crime-taxonomy/web exec playwright install chromium`):
+
+```sh
+pnpm --filter @crime-taxonomy/web test:e2e
+```
+
 ### 3. Build & Run the Web Application
 
 Build the production bundles:
