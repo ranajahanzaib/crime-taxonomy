@@ -222,6 +222,8 @@ cargo run --release -p taxonomy-api
 
 The API starts on `http://127.0.0.1:8080`.
 
+The OpenAPI contract for the currently implemented routes is available at [`/api/openapi.yaml`](http://127.0.0.1:8080/api/openapi.yaml) while the API is running.
+
 ---
 
 ## API & Library Usage
