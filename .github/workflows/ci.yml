@@ -41,6 +41,8 @@ jobs:
           node-version: 22
       - run: corepack enable
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @crime-taxonomy/web generate:api-types
+      - run: git diff --exit-code -- apps/web/lib/api-types.generated.ts
       - run: pnpm --filter @crime-taxonomy/web typecheck
       - run: pnpm --filter @crime-taxonomy/web lint
       - run: pnpm --filter @crime-taxonomy/web build
