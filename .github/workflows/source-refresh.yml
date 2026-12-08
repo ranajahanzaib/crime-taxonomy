@@ -9,8 +9,14 @@ permissions:
 jobs:
   refresh:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
@@ -18,6 +24,8 @@ jobs:
       - run: uv sync --locked --directory ingestion
       - name: Retrieve and validate public sources
         run: uv run --locked --directory ingestion python ingest.py
+      - name: Validate normalized snapshots
+        run: uv run --locked --directory ingestion python validate_sources.py
       - uses: actions/upload-artifact@v7
         with:
           name: chicago-classification-snapshot
@@ -27,3 +35,36 @@ jobs:
             apps/web/public/data/
             data/manifests/latest.json
           if-no-files-found: error
+      - name: Stage refreshed snapshots
+        id: stage
+        run: |
+          refresh_branch="data/source-refresh-${GITHUB_RUN_ID}"
+          git switch --create "$refresh_branch"
+          git add data/raw/ data/normalized/ apps/web/public/data/ data/manifests/latest.json
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "branch=$refresh_branch" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Commit and push refreshed snapshots
+        if: steps.stage.outputs.changed == 'true'
+        env:
+          REFRESH_BRANCH: ${{ steps.stage.outputs.branch }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "data: refresh validated source snapshots"
+          git push --set-upstream origin "$REFRESH_BRANCH"
+      - name: Create draft pull request
+        if: steps.stage.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REFRESH_BRANCH: ${{ steps.stage.outputs.branch }}
+        run: |
+          gh pr create \
+            --draft \
+            --base main \
+            --head "$REFRESH_BRANCH" \
+            --title "data: Refresh validated source snapshots" \
+            --body "Updates source snapshots after ingestion and validation. Provenance is recorded in data/manifests/latest.json."

@@ -341,6 +341,8 @@ make derive-analysis
 
 Snapshot checksums and retrieval metadata are tracked in `data/manifests/latest.json`.
 
+To propose an upstream snapshot refresh from GitHub Actions, run the manual **Source refresh** workflow. It validates the normalized data and opens a draft pull request only when the snapshots change; a failed refresh does not publish partial files to `main`.
+
 Generate reproducible CSV exports and a JSON snapshot bundle containing the normalized IUCR catalog, observed associations, missing FBI-field observations, association metrics, and versioned NIBRS offense definitions:
 
 ```sh
