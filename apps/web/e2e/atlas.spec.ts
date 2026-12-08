@@ -30,6 +30,41 @@ test("atlas table selection works with Enter and Space", async ({ page }) => {
   await expect(page.getByText("Chicago IUCR classification")).toBeVisible();
 });
 
+test("atlas graph supports spatial keyboard navigation with one tab stop", async ({ page }) => {
+  await page.goto("/");
+
+  const graph = page.locator(".graph-canvas");
+  await expect(graph).toHaveAttribute("aria-label", "Interactive graph of Chicago IUCR classifications and observed Chicago-published FBI code associations");
+  const nodes = graph.locator("[data-node-id]");
+  const firstNode = nodes.first();
+  const lastNode = nodes.last();
+  await expect(graph).toHaveAttribute("aria-describedby", "graph-keyboard-instructions");
+  await expect(firstNode).toHaveAttribute("tabindex", "0");
+  await expect(graph.locator('[tabindex="0"]')).toHaveCount(1);
+
+  const firstId = await firstNode.getAttribute("data-node-id");
+  await firstNode.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(graph.locator(":focus")).not.toHaveAttribute("data-node-id", firstId!);
+  await expect(graph.locator('[tabindex="0"]')).toHaveCount(1);
+
+  await page.keyboard.press("End");
+  await expect(lastNode).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(firstNode).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("IUCR primary description", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Close inspector" }).click();
+  await firstNode.focus();
+  await page.keyboard.press("Space");
+  await expect(page.getByText("IUCR primary description", { exact: true })).toBeVisible();
+
+  const familySelect = page.getByRole("combobox", { name: "Classification family" });
+  await familySelect.selectOption({ index: 1 });
+  await expect(graph.locator('[tabindex="0"]')).toHaveCount(1);
+  await expect(graph.locator(":focus")).toHaveCount(0);
+});
+
 test("atlas inspector exposes observed code relationships and empty states", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Browse classifications as a table" }).click();
