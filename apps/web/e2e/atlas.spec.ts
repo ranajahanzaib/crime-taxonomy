@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 
 test("atlas opens the accessible catalog and selects a classification", async ({ page }) => {
   await page.goto("/");
@@ -27,6 +28,31 @@ test("atlas table selection works with Enter and Space", async ({ page }) => {
   await firstSelection.focus();
   await page.keyboard.press("Space");
   await expect(page.getByText("Chicago IUCR classification")).toBeVisible();
+});
+
+test("atlas exports the current graph as a documented SVG", async ({ page }) => {
+  await page.goto("/");
+
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export graph as SVG" }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/^crime-taxonomy-atlas-.*\.svg$/);
+
+  const filePath = await download.path();
+  expect(filePath).not.toBeNull();
+  const svg = await readFile(filePath!, "utf8");
+  expect(svg).toContain("Crime Taxonomy classification atlas");
+  expect(svg).toContain("Source snapshot retrieved");
+  expect(svg).toContain("Observed co-occurrence · not equivalence");
+  const parsed = await page.evaluate((contents) => {
+    const document = new DOMParser().parseFromString(contents, "image/svg+xml");
+    return {
+      root: document.documentElement.localName,
+      parseError: document.querySelector("parsererror")?.textContent,
+    };
+  }, svg);
+  expect(parsed.root).toBe("svg");
+  expect(parsed.parseError).toBeUndefined();
 });
 
 test("core research routes render their page heading", async ({ page }) => {
