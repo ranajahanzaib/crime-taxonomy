@@ -16,6 +16,7 @@ type Offense = {
   federal_tribal_only: boolean;
   definition: string | null;
   definition_section: string | null;
+  official_definition_available: boolean;
   source_url: string;
   status?: string;
   converted_to?: string;
@@ -46,21 +47,37 @@ export default function NibrsWorkspace({ code }: { code?: string }) {
   );
   const exportCsv = () => {
     const header = [
+      "namespace",
+      "release",
       "code",
       "name",
       "group",
       "category",
       "crime_against",
+      "federal_tribal_only",
+      "converted_to",
       "definition",
+      "definition_section",
+      "official_definition_available",
+      "source_note",
+      "status",
       "source_url",
     ];
     const rows = filtered.map((item) => [
+      item.namespace,
+      item.release,
       item.code,
       item.name,
       item.group,
       item.category,
       item.crime_against ?? "",
+      String(item.federal_tribal_only),
+      item.converted_to ?? "",
       item.definition ?? "",
+      item.definition_section ?? "",
+      String(item.official_definition_available),
+      item.source_note ?? "",
+      item.status ?? "",
       item.source_url,
     ]);
     const escape = (value: string) => `"${value.replaceAll('"', '""')}"`;
