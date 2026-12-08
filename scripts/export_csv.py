@@ -1,4 +1,4 @@
-"""Export normalized research snapshots as provenance-linked CSV files."""
+"""Export normalized research snapshots as provenance-linked CSV and JSON files."""
 from __future__ import annotations
 
 import csv
@@ -154,6 +154,30 @@ def main() -> None:
         if not isinstance(row["code"], str):
             raise ValueError(f"NIBRS record {index} offense code must remain a string")
 
+    source_checksums = collect_checksums(source_manifest.get("sources"))
+    snapshot = {
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "source_manifest_retrieved_at": source_manifest.get("retrieved_at"),
+        "source_checksums": source_checksums,
+        "source_manifest": source_manifest,
+        "relationship_semantics": {
+            "observed_associations": (
+                "Grouped record co-occurrence; this does not assert semantic equivalence."
+            ),
+            "missing_fbi_code_observations": (
+                "A separate observation denominator; this is not evidence that a "
+                "semantic mapping is absent."
+            ),
+        },
+        "datasets": {
+            "iucr_catalog": catalog,
+            "observed_associations": observations,
+            "missing_fbi_code_observations": missing_observations,
+            "association_metrics": metrics,
+            "nibrs_offenses": nibrs,
+        },
+    }
+
     OUTPUT.mkdir(parents=True, exist_ok=True)
     outputs = {
         "iucr_catalog.csv": csv_payload(catalog, CATALOG_COLUMNS),
@@ -163,12 +187,13 @@ def main() -> None:
         ),
         "association_metrics.csv": csv_payload(metrics, METRIC_COLUMNS),
         "nibrs_offenses.csv": csv_payload(nibrs, NIBRS_COLUMNS),
+        "taxonomy_snapshot.json": json.dumps(snapshot, indent=2, ensure_ascii=False) + "\n",
     }
     manifest = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "source_manifest": "data/manifests/latest.json",
         "source_manifest_retrieved_at": source_manifest.get("retrieved_at"),
-        "source_checksums": collect_checksums(source_manifest.get("sources")),
+        "source_checksums": source_checksums,
         "exports": {
             "iucr_catalog.csv": {"records": len(catalog), "fields": list(CATALOG_COLUMNS)},
             "observed_associations.csv": {"records": len(observations), "fields": list(OBSERVATION_COLUMNS)},
@@ -182,13 +207,23 @@ def main() -> None:
             },
             "association_metrics.csv": {"records": len(metrics), "fields": list(METRIC_COLUMNS)},
             "nibrs_offenses.csv": {"records": len(nibrs), "fields": list(NIBRS_COLUMNS)},
+            "taxonomy_snapshot.json": {
+                "datasets": {
+                    "iucr_catalog": len(catalog),
+                    "observed_associations": len(observations),
+                    "missing_fbi_code_observations": len(missing_observations),
+                    "association_metrics": len(metrics),
+                    "nibrs_offenses": len(nibrs),
+                },
+                "source_manifest": "data/manifests/latest.json",
+            },
         },
     }
     outputs["manifest.json"] = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
 
     for filename, payload in outputs.items():
         write_atomic(OUTPUT / filename, payload)
-    print(f"Exported {len(outputs) - 1} CSV files to {OUTPUT.relative_to(ROOT)}")
+    print(f"Exported {len(outputs) - 2} CSV files and one JSON bundle to {OUTPUT.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":
