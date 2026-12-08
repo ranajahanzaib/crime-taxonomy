@@ -51,6 +51,7 @@ test:
 	$(MAKE) validate
 
 lint:
+	cd ingestion && uv run --locked ruff check
 	cargo clippy --workspace --all-targets -- -D warnings
 	$(PNPM) --filter @crime-taxonomy/web lint
 
