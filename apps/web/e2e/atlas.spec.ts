@@ -30,6 +30,22 @@ test("atlas table selection works with Enter and Space", async ({ page }) => {
   await expect(page.getByText("Chicago IUCR classification")).toBeVisible();
 });
 
+test("atlas inspector exposes observed code relationships and empty states", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Browse classifications as a table" }).click();
+
+  await page.getByRole("button", { name: /^Inspect IUCR 0110:/ }).click();
+  await expect(page.locator(".sr-only")).toContainText("1 observed Chicago-published FBI code pair.");
+  const associations = page.getByRole("list", { name: "Observed associations for IUCR 0110" });
+  const association = associations.getByRole("listitem").filter({ hasText: "01A" });
+  await expect(association).toContainText("Chicago-published FBI code");
+  await expect(association).toContainText("14,367 grouped records");
+  await expect(page.getByText("These record associations describe co-occurrence; they do not establish semantic equivalence between classification systems.")).toBeVisible();
+
+  await page.getByRole("button", { name: /^Inspect IUCR 0491:/ }).click();
+  await expect(page.getByText("No grouped source records with a usable Chicago-published FBI field were observed for this IUCR code.")).toBeVisible();
+});
+
 test("label density slider exposes its name and current percentage", async ({ page }) => {
   await page.goto("/");
 
