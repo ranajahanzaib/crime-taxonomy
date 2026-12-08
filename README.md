@@ -329,6 +329,14 @@ make derive-analysis
 
 Snapshot checksums and retrieval metadata are tracked in `data/manifests/latest.json`.
 
+Generate reproducible CSV exports of the normalized IUCR catalog, observed associations, and association metrics:
+
+```sh
+make export
+```
+
+The CSV files and their provenance manifest are written to `data/exports/`.
+
 ### Source registry and research limits
 
 | Source | Version or snapshot | Use in this application | Provenance |
