@@ -22,6 +22,7 @@ CATALOG_COLUMNS = (
     "active",
 )
 OBSERVATION_COLUMNS = ("iucr", "fbi_code", "year", "records")
+MISSING_OBSERVATION_COLUMNS = ("iucr", "records")
 METRIC_COLUMNS = (
     "iucr",
     "observed_records_with_fbi_code",
@@ -126,6 +127,9 @@ def write_atomic(path: Path, payload: str) -> None:
 def main() -> None:
     catalog = read_rows("iucr.json", CATALOG_COLUMNS)
     observations = read_rows("observations.json", OBSERVATION_COLUMNS)
+    missing_observations = read_rows(
+        "missing_observations.json", MISSING_OBSERVATION_COLUMNS
+    )
     metrics = read_rows("association_metrics.json", METRIC_COLUMNS)
     nibrs = read_rows("nibrs.json", NIBRS_REQUIRED_COLUMNS)
     source_manifest = read_json(SOURCE_MANIFEST)
@@ -138,6 +142,11 @@ def main() -> None:
     for index, row in enumerate(observations):
         if not isinstance(row["iucr"], str) or not isinstance(row["fbi_code"], str):
             raise ValueError(f"Observation record {index} codes must remain strings")
+    for index, row in enumerate(missing_observations):
+        if not isinstance(row["iucr"], str):
+            raise ValueError(
+                f"Missing-code observation record {index} IUCR code must remain a string"
+            )
     for index, row in enumerate(metrics):
         if not isinstance(row["iucr"], str):
             raise ValueError(f"Association metric record {index} IUCR code must remain a string")
@@ -149,6 +158,9 @@ def main() -> None:
     outputs = {
         "iucr_catalog.csv": csv_payload(catalog, CATALOG_COLUMNS),
         "observed_associations.csv": csv_payload(observations, OBSERVATION_COLUMNS),
+        "missing_fbi_code_observations.csv": csv_payload(
+            missing_observations, MISSING_OBSERVATION_COLUMNS
+        ),
         "association_metrics.csv": csv_payload(metrics, METRIC_COLUMNS),
         "nibrs_offenses.csv": csv_payload(nibrs, NIBRS_COLUMNS),
     }
@@ -160,6 +172,14 @@ def main() -> None:
         "exports": {
             "iucr_catalog.csv": {"records": len(catalog), "fields": list(CATALOG_COLUMNS)},
             "observed_associations.csv": {"records": len(observations), "fields": list(OBSERVATION_COLUMNS)},
+            "missing_fbi_code_observations.csv": {
+                "records": len(missing_observations),
+                "fields": list(MISSING_OBSERVATION_COLUMNS),
+                "scope_note": (
+                    "Missing Chicago-published FBI-field observations are not evidence "
+                    "of a missing semantic crosswalk."
+                ),
+            },
             "association_metrics.csv": {"records": len(metrics), "fields": list(METRIC_COLUMNS)},
             "nibrs_offenses.csv": {"records": len(nibrs), "fields": list(NIBRS_COLUMNS)},
         },
