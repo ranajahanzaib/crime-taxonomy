@@ -402,6 +402,81 @@ test("crosswalk exports filtered observed pairs with provenance as JSON", async 
   expect(JSON.stringify(payload)).not.toContain("01B");
 });
 
+test("evidence CSV retains filtered year groups and source provenance", async ({ page }) => {
+  await page.route("**/data/iucr.json", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify([
+        {
+          iucr: "0110",
+          primary_description: "HOMICIDE",
+          secondary_description: 'FIRST DEGREE, "MURDER"',
+          index_code: "I",
+          active: true,
+        },
+        {
+          iucr: "0130",
+          primary_description: "HOMICIDE",
+          secondary_description: "SECOND DEGREE MURDER",
+          index_code: "I",
+          active: true,
+        },
+      ]),
+    }),
+  );
+  await page.route("**/data/observations.json", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify([
+        { iucr: "0110", fbi_code: "01A", year: 2020, records: 12 },
+        { iucr: "0110", fbi_code: "01A", year: 2021, records: 9 },
+        { iucr: "0130", fbi_code: "01B", year: 2020, records: 5 },
+      ]),
+    }),
+  );
+  await page.route("**/data/manifest.json", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        retrieved_at: "2026-05-02T09:30:00Z",
+        sources: {
+          chicago_crime_observations: {
+            dataset_id: "ijzp-q8t2",
+            aggregation: "count by IUCR, Chicago FBI field, and year",
+            source_snapshot: {
+              file: "data/raw/observations.json",
+              sha256: "d".repeat(64),
+              source_url: "https://example.test/observations",
+            },
+          },
+        },
+      }),
+    }),
+  );
+
+  await page.goto("/evidence");
+  await page.getByRole("textbox", { name: "Filter classifications" }).fill("01A");
+  const tableRows = page.getByRole("table").locator("tbody tr");
+  await expect(tableRows).toHaveCount(2);
+
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export evidence CSV" }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toBe("chicago-observation-evidence-20260502-filtered.csv");
+
+  const filePath = await download.path();
+  expect(filePath).not.toBeNull();
+  const csv = await readFile(filePath!, "utf8");
+  expect(csv.split("\r\n")).toHaveLength(3);
+  expect(csv).toContain('"iucr","primary_description","secondary_description","chicago_published_fbi_code","reporting_year","grouped_records"');
+  expect(csv).toContain('"0110","HOMICIDE","FIRST DEGREE, ""MURDER""","01A","2020","12"');
+  expect(csv).toContain('"0110","HOMICIDE","FIRST DEGREE, ""MURDER""","01A","2021","9"');
+  expect(csv).toContain('"ijzp-q8t2","count by IUCR, Chicago FBI field, and year","data/raw/observations.json"');
+  expect(csv).toContain(`"${"d".repeat(64)}","https://example.test/observations","2026-05-02T09:30:00Z"`);
+  expect(csv).toContain("not establish semantic equivalence");
+  expect(csv).not.toContain("0130");
+});
+
 test("atlas remains usable across the planned viewport widths", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator(".graph-sub")).toContainText("Explore 434 IUCR codes");
