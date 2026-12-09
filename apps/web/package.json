@@ -7,6 +7,7 @@
     "build": "next build --webpack",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
+    "format:check": "prettier --check .",
     "test:e2e": "playwright test",
     "generate:api-types": "openapi-typescript ../../docs/openapi.yaml -o lib/api-types.generated.ts"
   },
@@ -30,6 +31,7 @@
     "eslint": "latest",
     "eslint-config-next": "latest",
     "openapi-typescript": "^7.13.0",
+    "prettier": "^3.10.2",
     "typescript": "npm:@typescript/typescript6@^6.0.2"
   }
 }

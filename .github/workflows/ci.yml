@@ -46,6 +46,7 @@ jobs:
       - run: git diff --exit-code -- apps/web/lib/api-types.generated.ts
       - run: pnpm --filter @crime-taxonomy/web typecheck
       - run: pnpm --filter @crime-taxonomy/web lint
+      - run: pnpm --filter @crime-taxonomy/web format:check
       - run: pnpm --filter @crime-taxonomy/web build
 
   browser:
