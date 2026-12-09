@@ -30,6 +30,15 @@ type SourceManifest = {
         source_url?: string;
       };
     };
+    chicago_crime_observations?: {
+      dataset_id?: string;
+      aggregation?: string;
+      source_snapshot?: {
+        file?: string;
+        sha256?: string;
+        source_url?: string;
+      };
+    };
   };
 };
 type Props = { path: string[] };
@@ -195,6 +204,64 @@ export default function ResearchWorkspace({ path }: Props) {
     a.click();
     URL.revokeObjectURL(url);
   };
+  const exportCrosswalkJson = () => {
+    const catalogSource = manifest?.sources?.chicago_iucr_catalog;
+    const observationsSource = manifest?.sources?.chicago_crime_observations;
+    const payload = {
+      export_type: "observed_crosswalk",
+      schema_version: 1,
+      generated_at: new Date().toISOString(),
+      filters: { query: q.trim() || null },
+      retrieval_date: manifest?.retrieved_at ?? null,
+      provenance: {
+        catalog: {
+          dataset_id: catalogSource?.dataset_id ?? null,
+          title: catalogSource?.title ?? null,
+          snapshot_file: catalogSource?.catalog_snapshot?.file ?? null,
+          sha256: catalogSource?.catalog_snapshot?.sha256 ?? null,
+          source_url: catalogSource?.catalog_snapshot?.source_url ?? null,
+        },
+        observations: {
+          dataset_id: observationsSource?.dataset_id ?? null,
+          aggregation: observationsSource?.aggregation ?? null,
+          snapshot_file: observationsSource?.source_snapshot?.file ?? null,
+          sha256: observationsSource?.source_snapshot?.sha256 ?? null,
+          source_url: observationsSource?.source_snapshot?.source_url ?? null,
+        },
+      },
+      semantics:
+        "Observed record co-occurrence between Chicago IUCR codes and the Chicago-published FBI field does not establish semantic equivalence.",
+      items: pairs.map((pair) => ({
+        source: {
+          system_id: "chicago-iucr",
+          code: pair.iucr,
+          primary_description: pair.code?.primary_description ?? null,
+          description: pair.code?.secondary_description ?? null,
+        },
+        target: {
+          system_id: "chicago-fbi-field",
+          code: pair.fbi,
+        },
+        relationship_type: "observed_association",
+        observed_record_count: pair.count,
+        evidence_type: "observed_records",
+        semantics:
+          "Co-occurrence in Chicago records; this is not a semantic equivalence assertion.",
+      })),
+    };
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(payload, null, 2)], {
+        type: "application/json;charset=utf-8",
+      }),
+    );
+    const anchor = document.createElement("a");
+    const retrievedDate =
+      manifest?.retrieved_at?.slice(0, 10).replace(/-/g, "") ?? "snapshot";
+    anchor.href = url;
+    anchor.download = `chicago-observed-crosswalk-${retrievedDate}-filtered.json`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <main className="research-page">
@@ -296,6 +363,14 @@ export default function ResearchWorkspace({ path }: Props) {
                 >
                   <Download size={14} /> Export CSV
                 </button>
+                {route === "crosswalk" && (
+                  <button
+                    className="research-button"
+                    onClick={exportCrosswalkJson}
+                  >
+                    <Download size={14} /> Export JSON
+                  </button>
+                )}
               </div>
             </div>
             <div className="research-meta">
