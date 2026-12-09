@@ -187,6 +187,9 @@ export interface components {
             items: components["schemas"]["Classification"][];
             limit: number;
             offset: number;
+            has_more: boolean;
+            /** @description Offset to request for the next page, or null when this is the last page. */
+            next_offset: number | null;
         };
         GraphStatistics: {
             classifications: number;

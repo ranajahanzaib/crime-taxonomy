@@ -42,6 +42,27 @@ struct ClassificationQuery {
     offset: Option<i64>,
 }
 
+#[derive(Serialize)]
+struct Page<T> {
+    items: Vec<T>,
+    limit: i64,
+    offset: i64,
+    has_more: bool,
+    next_offset: Option<i64>,
+}
+
+fn page<T>(mut items: Vec<T>, limit: i64, offset: i64) -> Page<T> {
+    let has_more = items.len() > limit as usize;
+    items.truncate(limit as usize);
+    Page {
+        items,
+        limit,
+        offset,
+        has_more,
+        next_offset: has_more.then(|| offset.saturating_add(limit)),
+    }
+}
+
 async fn health() -> Json<Health> {
     Json(Health {
         status: "ok",
@@ -149,7 +170,7 @@ async fn classifications(
         .bind(params.system_id)
         .bind(params.release_id)
         .bind(query)
-        .bind(limit)
+        .bind(limit + 1)
         .bind(offset)
         .fetch_all(pool)
         .await
@@ -170,9 +191,16 @@ async fn classifications(
                     })
                 })
                 .collect();
+            let page = page(items, limit, offset);
             (
                 StatusCode::OK,
-                Json(serde_json::json!({"items":items,"limit":limit,"offset":offset})),
+                Json(serde_json::json!({
+                    "items": page.items,
+                    "limit": page.limit,
+                    "offset": page.offset,
+                    "has_more": page.has_more,
+                    "next_offset": page.next_offset,
+                })),
             )
         }
         Err(_) => (
@@ -272,7 +300,34 @@ async fn main() {
 
 #[cfg(test)]
 mod tests {
+    use super::page;
     use petgraph::{algo::is_cyclic_directed, graph::DiGraph};
+
+    #[test]
+    fn page_reports_next_offset_when_an_extra_row_exists() {
+        let result = page(vec!["first", "second", "extra"], 2, 4);
+
+        assert_eq!(result.items, ["first", "second"]);
+        assert_eq!(result.limit, 2);
+        assert_eq!(result.offset, 4);
+        assert!(result.has_more);
+        assert_eq!(result.next_offset, Some(6));
+        let body = serde_json::to_value(&result).unwrap();
+        assert_eq!(body["has_more"], true);
+        assert_eq!(body["next_offset"], 6);
+    }
+
+    #[test]
+    fn page_without_an_extra_row_has_no_next_offset() {
+        let result = page(vec!["first", "second"], 2, 4);
+
+        assert_eq!(result.items, ["first", "second"]);
+        assert!(!result.has_more);
+        assert_eq!(result.next_offset, None);
+        let body = serde_json::to_value(&result).unwrap();
+        assert_eq!(body["has_more"], false);
+        assert!(body["next_offset"].is_null());
+    }
 
     #[test]
     fn hierarchy_cycle_detection_finds_cycles() {

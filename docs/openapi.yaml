@@ -256,13 +256,17 @@ components:
           additionalProperties: true
     ClassificationPage:
       type: object
-      required: [items, limit, offset]
+      required: [items, limit, offset, has_more, next_offset]
       properties:
         items:
           type: array
           items: { $ref: '#/components/schemas/Classification' }
         limit: { type: integer }
         offset: { type: integer }
+        has_more: { type: boolean }
+        next_offset:
+          type: [integer, 'null']
+          description: Offset to request for the next page, or null when this is the last page.
     GraphStatistics:
       type: object
       required: [classifications, relationships, hierarchy_relationships, mapping_relationships, accepted_mappings, connected_components, hierarchy_cycles, orphan_classifications]
