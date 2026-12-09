@@ -79,11 +79,17 @@ export default function ResearchWorkspace({ path }: Props) {
       fetch("/data/observations.json").then((r) => r.json()),
       fetch("/data/manifest.json").then((r) => r.json()),
     ])
-      .then(([codes, obs, sourceManifest]: [IUCR[], Observation[], SourceManifest]) => {
-        setCatalog(codes);
-        setObservations(obs);
-        setManifest(sourceManifest);
-      })
+      .then(
+        ([codes, obs, sourceManifest]: [
+          IUCR[],
+          Observation[],
+          SourceManifest,
+        ]) => {
+          setCatalog(codes);
+          setObservations(obs);
+          setManifest(sourceManifest);
+        },
+      )
       .catch(() => {});
   }, []);
 
@@ -544,21 +550,21 @@ export default function ResearchWorkspace({ path }: Props) {
                 <tbody>
                   {route === "evidence"
                     ? evidenceRows.map((o, i) => (
-                          <tr key={`${o.iucr}-${o.fbi_code}-${o.year}-${i}`}>
-                            <td className="mono">
-                              <Link href={`/classification/${o.iucr}`}>
-                                {o.iucr}
-                              </Link>
-                            </td>
-                            <td>
-                              {catalogByCode.get(o.iucr)?.primary_description} ·{" "}
-                              {catalogByCode.get(o.iucr)?.secondary_description}
-                            </td>
-                            <td className="mono">{o.fbi_code}</td>
-                            <td>{o.year}</td>
-                            <td>{plural.format(o.records)}</td>
-                          </tr>
-                        ))
+                        <tr key={`${o.iucr}-${o.fbi_code}-${o.year}-${i}`}>
+                          <td className="mono">
+                            <Link href={`/classification/${o.iucr}`}>
+                              {o.iucr}
+                            </Link>
+                          </td>
+                          <td>
+                            {catalogByCode.get(o.iucr)?.primary_description} ·{" "}
+                            {catalogByCode.get(o.iucr)?.secondary_description}
+                          </td>
+                          <td className="mono">{o.fbi_code}</td>
+                          <td>{o.year}</td>
+                          <td>{plural.format(o.records)}</td>
+                        </tr>
+                      ))
                     : pairs
                         .slice(0, route === "ambiguities" ? 150 : 1000)
                         .filter(

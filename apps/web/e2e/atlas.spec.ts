@@ -1,12 +1,20 @@
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
-test("atlas opens the accessible catalog and selects a classification", async ({ page }) => {
+test("atlas opens the accessible catalog and selects a classification", async ({
+  page,
+}) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "The classification atlas" })).toBeVisible();
-  await expect(page.locator(".graph-sub")).toContainText("Explore 434 IUCR codes");
+  await expect(
+    page.getByRole("heading", { name: "The classification atlas" }),
+  ).toBeVisible();
+  await expect(page.locator(".graph-sub")).toContainText(
+    "Explore 434 IUCR codes",
+  );
 
-  await page.getByRole("button", { name: "Browse classifications as a table" }).click();
+  await page
+    .getByRole("button", { name: "Browse classifications as a table" })
+    .click();
   const table = page.getByRole("table");
   await expect(table).toBeVisible();
   await expect(table.locator("tbody tr").first()).toBeVisible();
@@ -16,9 +24,13 @@ test("atlas opens the accessible catalog and selects a classification", async ({
 
 test("atlas table selection works with Enter and Space", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Browse classifications as a table" }).click();
+  await page
+    .getByRole("button", { name: "Browse classifications as a table" })
+    .click();
 
-  const firstSelection = page.getByRole("button", { name: /^Inspect IUCR / }).first();
+  const firstSelection = page
+    .getByRole("button", { name: /^Inspect IUCR / })
+    .first();
   await expect(firstSelection).toBeVisible();
   await firstSelection.focus();
   await page.keyboard.press("Enter");
@@ -30,22 +42,33 @@ test("atlas table selection works with Enter and Space", async ({ page }) => {
   await expect(page.getByText("Chicago IUCR classification")).toBeVisible();
 });
 
-test("atlas graph supports spatial keyboard navigation with one tab stop", async ({ page }) => {
+test("atlas graph supports spatial keyboard navigation with one tab stop", async ({
+  page,
+}) => {
   await page.goto("/");
 
   const graph = page.locator(".graph-canvas");
-  await expect(graph).toHaveAttribute("aria-label", "Interactive graph of Chicago IUCR classifications and observed Chicago-published FBI code associations");
+  await expect(graph).toHaveAttribute(
+    "aria-label",
+    "Interactive graph of Chicago IUCR classifications and observed Chicago-published FBI code associations",
+  );
   const nodes = graph.locator("[data-node-id]");
   const firstNode = nodes.first();
   const lastNode = nodes.last();
-  await expect(graph).toHaveAttribute("aria-describedby", "graph-keyboard-instructions");
+  await expect(graph).toHaveAttribute(
+    "aria-describedby",
+    "graph-keyboard-instructions",
+  );
   await expect(firstNode).toHaveAttribute("tabindex", "0");
   await expect(graph.locator('[tabindex="0"]')).toHaveCount(1);
 
   const firstId = await firstNode.getAttribute("data-node-id");
   await firstNode.focus();
   await page.keyboard.press("ArrowRight");
-  await expect(graph.locator(":focus")).not.toHaveAttribute("data-node-id", firstId!);
+  await expect(graph.locator(":focus")).not.toHaveAttribute(
+    "data-node-id",
+    firstId!,
+  );
   await expect(graph.locator('[tabindex="0"]')).toHaveCount(1);
 
   await page.keyboard.press("End");
@@ -53,35 +76,61 @@ test("atlas graph supports spatial keyboard navigation with one tab stop", async
   await page.keyboard.press("Home");
   await expect(firstNode).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByText("IUCR primary description", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("IUCR primary description", { exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Close inspector" }).click();
   await firstNode.focus();
   await page.keyboard.press("Space");
-  await expect(page.getByText("IUCR primary description", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("IUCR primary description", { exact: true }),
+  ).toBeVisible();
 
-  const familySelect = page.getByRole("combobox", { name: "Classification family" });
+  const familySelect = page.getByRole("combobox", {
+    name: "Classification family",
+  });
   await familySelect.selectOption({ index: 1 });
   await expect(graph.locator('[tabindex="0"]')).toHaveCount(1);
   await expect(graph.locator(":focus")).toHaveCount(0);
 });
 
-test("atlas inspector exposes observed code relationships and empty states", async ({ page }) => {
+test("atlas inspector exposes observed code relationships and empty states", async ({
+  page,
+}) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Browse classifications as a table" }).click();
+  await page
+    .getByRole("button", { name: "Browse classifications as a table" })
+    .click();
 
   await page.getByRole("button", { name: /^Inspect IUCR 0110:/ }).click();
-  await expect(page.locator(".sr-only")).toContainText("1 observed Chicago-published FBI code pair.");
-  const associations = page.getByRole("list", { name: "Observed associations for IUCR 0110" });
-  const association = associations.getByRole("listitem").filter({ hasText: "01A" });
+  await expect(page.locator(".sr-only")).toContainText(
+    "1 observed Chicago-published FBI code pair.",
+  );
+  const associations = page.getByRole("list", {
+    name: "Observed associations for IUCR 0110",
+  });
+  const association = associations
+    .getByRole("listitem")
+    .filter({ hasText: "01A" });
   await expect(association).toContainText("Chicago-published FBI code");
   await expect(association).toContainText("14,367 grouped records");
-  await expect(page.getByText("These record associations describe co-occurrence; they do not establish semantic equivalence between classification systems.")).toBeVisible();
+  await expect(
+    page.getByText(
+      "These record associations describe co-occurrence; they do not establish semantic equivalence between classification systems.",
+    ),
+  ).toBeVisible();
 
   await page.getByRole("button", { name: /^Inspect IUCR 0491:/ }).click();
-  await expect(page.getByText("No grouped source records with a usable Chicago-published FBI field were observed for this IUCR code.")).toBeVisible();
+  await expect(
+    page.getByText(
+      "No grouped source records with a usable Chicago-published FBI field were observed for this IUCR code.",
+    ),
+  ).toBeVisible();
 });
 
-test("label density slider exposes its name and current percentage", async ({ page }) => {
+test("label density slider exposes its name and current percentage", async ({
+  page,
+}) => {
   await page.goto("/");
 
   const slider = page.getByRole("slider", { name: "Label density" });
@@ -91,12 +140,18 @@ test("label density slider exposes its name and current percentage", async ({ pa
   await expect(slider).toHaveAttribute("aria-valuetext", "39 percent");
 });
 
-test("Escape closes the atlas table and returns focus to its toggle", async ({ page }) => {
+test("Escape closes the atlas table and returns focus to its toggle", async ({
+  page,
+}) => {
   await page.goto("/");
-  const tableToggle = page.getByRole("button", { name: "Browse classifications as a table" });
+  const tableToggle = page.getByRole("button", {
+    name: "Browse classifications as a table",
+  });
   await tableToggle.click();
 
-  const firstSelection = page.getByRole("button", { name: /^Inspect IUCR / }).first();
+  const firstSelection = page
+    .getByRole("button", { name: /^Inspect IUCR / })
+    .first();
   await firstSelection.focus();
   await page.keyboard.press("Escape");
 
@@ -104,13 +159,17 @@ test("Escape closes the atlas table and returns focus to its toggle", async ({ p
   await expect(tableToggle).toBeFocused();
 });
 
-test("atlas exports the current graph as a documented SVG", async ({ page }) => {
+test("atlas exports the current graph as a documented SVG", async ({
+  page,
+}) => {
   await page.goto("/");
 
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export graph as SVG" }).click();
   const download = await downloadPromise;
-  expect(download.suggestedFilename()).toMatch(/^crime-taxonomy-atlas-.*\.svg$/);
+  expect(download.suggestedFilename()).toMatch(
+    /^crime-taxonomy-atlas-.*\.svg$/,
+  );
 
   const filePath = await download.path();
   expect(filePath).not.toBeNull();
@@ -135,7 +194,9 @@ test("atlas exports a high-resolution PNG", async ({ page }) => {
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export graph as PNG" }).click();
   const download = await downloadPromise;
-  expect(download.suggestedFilename()).toMatch(/^crime-taxonomy-atlas-.*\.png$/);
+  expect(download.suggestedFilename()).toMatch(
+    /^crime-taxonomy-atlas-.*\.png$/,
+  );
 
   const filePath = await download.path();
   expect(filePath).not.toBeNull();
@@ -184,17 +245,25 @@ test("atlas exports the filtered graph as valid GraphML", async ({ page }) => {
   );
 
   await page.goto("/");
-  await expect(page.locator(".graph-sub")).toContainText("Explore 2 IUCR codes");
+  await expect(page.locator(".graph-sub")).toContainText(
+    "Explore 2 IUCR codes",
+  );
   const graph = page.locator(".graph-canvas");
   const initialNodeCount = await graph.locator("[data-node-id]").count();
-  await page.getByRole("textbox", { name: "Search classifications" }).fill("1212");
+  await page
+    .getByRole("textbox", { name: "Search classifications" })
+    .fill("1212");
   await expect(graph.locator("[data-node-id]")).toHaveCount(3);
-  expect(await graph.locator("[data-node-id]").count()).toBeLessThan(initialNodeCount);
+  expect(await graph.locator("[data-node-id]").count()).toBeLessThan(
+    initialNodeCount,
+  );
 
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export graph as GraphML" }).click();
   const download = await downloadPromise;
-  expect(download.suggestedFilename()).toMatch(/^crime-taxonomy-atlas-.*\.graphml$/);
+  expect(download.suggestedFilename()).toMatch(
+    /^crime-taxonomy-atlas-.*\.graphml$/,
+  );
 
   const filePath = await download.path();
   expect(filePath).not.toBeNull();
@@ -207,8 +276,13 @@ test("atlas exports the filtered graph as valid GraphML", async ({ page }) => {
     const nodes = [...xml.getElementsByTagNameNS(namespace, "node")];
     const edges = [...xml.getElementsByTagNameNS(namespace, "edge")];
     const value = (element: Element, key: string) =>
-      [...element.children].find((child) => child.localName === "data" && child.getAttribute("key") === key)?.textContent;
-    const observedEdge = edges.find((edge) => value(edge, "relationship_kind") === "observed");
+      [...element.children].find(
+        (child) =>
+          child.localName === "data" && child.getAttribute("key") === key,
+      )?.textContent;
+    const observedEdge = edges.find(
+      (edge) => value(edge, "relationship_kind") === "observed",
+    );
     return {
       root: xml.documentElement.localName,
       parseError: xml.querySelector("parsererror")?.textContent,
@@ -217,8 +291,11 @@ test("atlas exports the filtered graph as valid GraphML", async ({ page }) => {
       sourceDate: value(graphElement, "source_retrieved_at"),
       labels: nodes.map((node) => value(node, "node_label")),
       observedCount: observedEdge && value(observedEdge, "observed_records"),
-      observedSemantics: observedEdge && value(observedEdge, "relationship_semantics"),
-      hasUnfilteredNode: nodes.some((node) => node.getAttribute("id") === "iucr:3434"),
+      observedSemantics:
+        observedEdge && value(observedEdge, "relationship_semantics"),
+      hasUnfilteredNode: nodes.some(
+        (node) => node.getAttribute("id") === "iucr:3434",
+      ),
     };
   }, graphMl);
   expect(parsed.root).toBe("graphml");
@@ -233,14 +310,24 @@ test("atlas exports the filtered graph as valid GraphML", async ({ page }) => {
 });
 
 test("core research routes render their page heading", async ({ page }) => {
-  for (const route of ["/explore", "/crosswalk", "/crosswalk/matrix", "/ambiguities"]) {
+  for (const route of [
+    "/explore",
+    "/crosswalk",
+    "/crosswalk/matrix",
+    "/ambiguities",
+  ]) {
     const response = await page.goto(route);
-    expect(response?.ok(), `${route} should return a successful response`).toBeTruthy();
+    expect(
+      response?.ok(),
+      `${route} should return a successful response`,
+    ).toBeTruthy();
     await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
   }
 });
 
-test("taxonomy browser exports filtered catalog rows with source provenance", async ({ page }) => {
+test("taxonomy browser exports filtered catalog rows with source provenance", async ({
+  page,
+}) => {
   await page.route("**/data/iucr.json", (route) =>
     route.fulfill({
       contentType: "application/json",
@@ -286,26 +373,44 @@ test("taxonomy browser exports filtered catalog rows with source provenance", as
   );
 
   await page.goto("/explore");
-  await expect(page.getByText("2 of 2 current IUCR catalog entries")).toBeVisible();
-  await page.getByRole("textbox", { name: "Filter classifications" }).fill("1212");
-  await expect(page.getByText("1 of 2 current IUCR catalog entries")).toBeVisible();
+  await expect(
+    page.getByText("2 of 2 current IUCR catalog entries"),
+  ).toBeVisible();
+  await page
+    .getByRole("textbox", { name: "Filter classifications" })
+    .fill("1212");
+  await expect(
+    page.getByText("1 of 2 current IUCR catalog entries"),
+  ).toBeVisible();
 
   const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export filtered catalog CSV" }).click();
+  await page
+    .getByRole("button", { name: "Export filtered catalog CSV" })
+    .click();
   const download = await downloadPromise;
-  expect(download.suggestedFilename()).toBe("chicago-iucr-catalog-20260403-filtered.csv");
+  expect(download.suggestedFilename()).toBe(
+    "chicago-iucr-catalog-20260403-filtered.csv",
+  );
 
   const filePath = await download.path();
   expect(filePath).not.toBeNull();
   const csv = await readFile(filePath!, "utf8");
-  expect(csv).toContain('"iucr","primary_description","secondary_description","index_code","active","source_dataset_id"');
-  expect(csv).toContain('"1212","THEFT, ""OTHER""\nTYPE","VALUE, ""HIGH""","I","true"');
+  expect(csv).toContain(
+    '"iucr","primary_description","secondary_description","index_code","active","source_dataset_id"',
+  );
+  expect(csv).toContain(
+    '"1212","THEFT, ""OTHER""\nTYPE","VALUE, ""HIGH""","I","true"',
+  );
   expect(csv).toContain('"iucr-test","Test catalog","data/raw/catalog.json"');
-  expect(csv).toContain(`"${"a".repeat(64)}","https://example.test/catalog","2026-04-03T12:00:00Z"`);
+  expect(csv).toContain(
+    `"${"a".repeat(64)}","https://example.test/catalog","2026-04-03T12:00:00Z"`,
+  );
   expect(csv).not.toContain("3434");
 });
 
-test("crosswalk exports filtered observed pairs with provenance as JSON", async ({ page }) => {
+test("crosswalk exports filtered observed pairs with provenance as JSON", async ({
+  page,
+}) => {
   await page.route("**/data/iucr.json", (route) =>
     route.fulfill({
       contentType: "application/json",
@@ -366,14 +471,22 @@ test("crosswalk exports filtered observed pairs with provenance as JSON", async 
   );
 
   await page.goto("/crosswalk");
-  await expect(page.getByText("2 observed IUCR / Chicago FBI code pairs")).toBeVisible();
-  await page.getByRole("textbox", { name: "Filter classifications" }).fill("01A");
-  await expect(page.getByText("1 observed IUCR / Chicago FBI code pairs")).toBeVisible();
+  await expect(
+    page.getByText("2 observed IUCR / Chicago FBI code pairs"),
+  ).toBeVisible();
+  await page
+    .getByRole("textbox", { name: "Filter classifications" })
+    .fill("01A");
+  await expect(
+    page.getByText("1 observed IUCR / Chicago FBI code pairs"),
+  ).toBeVisible();
 
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export JSON" }).click();
   const download = await downloadPromise;
-  expect(download.suggestedFilename()).toBe("chicago-observed-crosswalk-20260502-filtered.json");
+  expect(download.suggestedFilename()).toBe(
+    "chicago-observed-crosswalk-20260502-filtered.json",
+  );
 
   const filePath = await download.path();
   expect(filePath).not.toBeNull();
@@ -397,12 +510,18 @@ test("crosswalk exports filtered observed pairs with provenance as JSON", async 
     observed_record_count: 12,
     evidence_type: "observed_records",
   });
-  expect(payload.items[0].semantics).toContain("not a semantic equivalence assertion");
-  expect(payload.semantics).toContain("does not establish semantic equivalence");
+  expect(payload.items[0].semantics).toContain(
+    "not a semantic equivalence assertion",
+  );
+  expect(payload.semantics).toContain(
+    "does not establish semantic equivalence",
+  );
   expect(JSON.stringify(payload)).not.toContain("01B");
 });
 
-test("evidence exports filtered year groups and source provenance as CSV and JSON", async ({ page }) => {
+test("evidence exports filtered year groups and source provenance as CSV and JSON", async ({
+  page,
+}) => {
   await page.route("**/data/iucr.json", (route) =>
     route.fulfill({
       contentType: "application/json",
@@ -455,24 +574,38 @@ test("evidence exports filtered year groups and source provenance as CSV and JSO
   );
 
   await page.goto("/evidence");
-  await page.getByRole("textbox", { name: "Filter classifications" }).fill("01A");
+  await page
+    .getByRole("textbox", { name: "Filter classifications" })
+    .fill("01A");
   const tableRows = page.getByRole("table").locator("tbody tr");
   await expect(tableRows).toHaveCount(2);
 
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export evidence CSV" }).click();
   const download = await downloadPromise;
-  expect(download.suggestedFilename()).toBe("chicago-observation-evidence-20260502-filtered.csv");
+  expect(download.suggestedFilename()).toBe(
+    "chicago-observation-evidence-20260502-filtered.csv",
+  );
 
   const filePath = await download.path();
   expect(filePath).not.toBeNull();
   const csv = await readFile(filePath!, "utf8");
   expect(csv.split("\r\n")).toHaveLength(3);
-  expect(csv).toContain('"iucr","primary_description","secondary_description","chicago_published_fbi_code","reporting_year","grouped_records"');
-  expect(csv).toContain('"0110","HOMICIDE","FIRST DEGREE, ""MURDER""","01A","2020","12"');
-  expect(csv).toContain('"0110","HOMICIDE","FIRST DEGREE, ""MURDER""","01A","2021","9"');
-  expect(csv).toContain('"ijzp-q8t2","count by IUCR, Chicago FBI field, and year","data/raw/observations.json"');
-  expect(csv).toContain(`"${"d".repeat(64)}","https://example.test/observations","2026-05-02T09:30:00Z"`);
+  expect(csv).toContain(
+    '"iucr","primary_description","secondary_description","chicago_published_fbi_code","reporting_year","grouped_records"',
+  );
+  expect(csv).toContain(
+    '"0110","HOMICIDE","FIRST DEGREE, ""MURDER""","01A","2020","12"',
+  );
+  expect(csv).toContain(
+    '"0110","HOMICIDE","FIRST DEGREE, ""MURDER""","01A","2021","9"',
+  );
+  expect(csv).toContain(
+    '"ijzp-q8t2","count by IUCR, Chicago FBI field, and year","data/raw/observations.json"',
+  );
+  expect(csv).toContain(
+    `"${"d".repeat(64)}","https://example.test/observations","2026-05-02T09:30:00Z"`,
+  );
   expect(csv).toContain("not establish semantic equivalence");
   expect(csv).not.toContain("0130");
 
@@ -499,7 +632,11 @@ test("evidence exports filtered year groups and source provenance as CSV and JSO
     },
   });
   expect(payload.items).toHaveLength(2);
-  expect(payload.items.map((item: { reporting_year: number }) => item.reporting_year)).toEqual([2020, 2021]);
+  expect(
+    payload.items.map(
+      (item: { reporting_year: number }) => item.reporting_year,
+    ),
+  ).toEqual([2020, 2021]);
   expect(payload.items[0]).toMatchObject({
     iucr: "0110",
     primary_description: "HOMICIDE",
@@ -508,27 +645,42 @@ test("evidence exports filtered year groups and source provenance as CSV and JSO
     grouped_records: 12,
     evidence_type: "observed_records",
   });
-  expect(payload.semantics).toContain("does not establish semantic equivalence");
+  expect(payload.semantics).toContain(
+    "does not establish semantic equivalence",
+  );
   expect(JSON.stringify(payload)).not.toContain("0130");
 });
 
-test("atlas remains usable across the planned viewport widths", async ({ page }) => {
+test("atlas remains usable across the planned viewport widths", async ({
+  page,
+}) => {
   await page.goto("/");
-  await expect(page.locator(".graph-sub")).toContainText("Explore 434 IUCR codes");
+  await expect(page.locator(".graph-sub")).toContainText(
+    "Explore 434 IUCR codes",
+  );
 
   for (const width of [390, 768, 1024, 1440, 1920]) {
     await page.setViewportSize({ width, height: 900 });
-    await expect(page.getByRole("heading", { name: "The classification atlas" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Browse classifications as a table" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "The classification atlas" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Browse classifications as a table" }),
+    ).toBeVisible();
     const dimensions = await page.evaluate(() => ({
       viewport: document.documentElement.clientWidth,
       content: document.documentElement.scrollWidth,
     }));
-    expect(dimensions.content, `page should not overflow at ${width}px`).toBeLessThanOrEqual(dimensions.viewport);
+    expect(
+      dimensions.content,
+      `page should not overflow at ${width}px`,
+    ).toBeLessThanOrEqual(dimensions.viewport);
   }
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("button", { name: "Browse classifications as a table" }).click();
+  await page
+    .getByRole("button", { name: "Browse classifications as a table" })
+    .click();
   const table = page.getByRole("table");
   await expect(table).toBeVisible();
   await table.locator("tbody tr").first().click();

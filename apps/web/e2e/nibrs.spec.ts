@@ -40,12 +40,22 @@ function parseCsv(content: string): string[][] {
   return rows;
 }
 
-test("NIBRS CSV preserves the complete filtered source record", async ({ page }) => {
+test("NIBRS CSV preserves the complete filtered source record", async ({
+  page,
+}) => {
   await page.goto("/nibrs");
-  await expect(page.getByRole("heading", { name: "NIBRS offense catalog" })).toBeVisible();
-  await page.getByRole("combobox", { name: "Filter by NIBRS group" }).selectOption("B");
-  await page.getByRole("textbox", { name: "Search NIBRS classifications" }).fill("90Z");
-  await expect(page.locator(".research-meta")).toContainText("1 of 81 offense codes");
+  await expect(
+    page.getByRole("heading", { name: "NIBRS offense catalog" }),
+  ).toBeVisible();
+  await page
+    .getByRole("combobox", { name: "Filter by NIBRS group" })
+    .selectOption("B");
+  await page
+    .getByRole("textbox", { name: "Search NIBRS classifications" })
+    .fill("90Z");
+  await expect(page.locator(".research-meta")).toContainText(
+    "1 of 81 offense codes",
+  );
 
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export filtered CSV" }).click();
@@ -73,7 +83,9 @@ test("NIBRS CSV preserves the complete filtered source record", async ({ page })
     "source_url",
   ]);
   expect(records).toHaveLength(1);
-  const exported = Object.fromEntries(header.map((field, index) => [field, records[0][index]]));
+  const exported = Object.fromEntries(
+    header.map((field, index) => [field, records[0][index]]),
+  );
   expect(exported).toMatchObject({
     namespace: "fbi-nibrs",
     release: "2025.0",
@@ -90,6 +102,7 @@ test("NIBRS CSV preserves the complete filtered source record", async ({ page })
     official_definition_available: "true",
     source_note: "",
     status: "",
-    source_url: "https://le.fbi.gov/file-repository/nibrs-user-manual-2025-0-062625.pdf",
+    source_url:
+      "https://le.fbi.gov/file-repository/nibrs-user-manual-2025-0-062625.pdf",
   });
 });

@@ -1,0 +1,5 @@
+.next/
+out/
+public/data/
+lib/api-types.generated.ts
+test-results/
