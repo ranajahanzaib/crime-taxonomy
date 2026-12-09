@@ -324,6 +324,51 @@ export default function ResearchWorkspace({ path }: Props) {
     anchor.click();
     URL.revokeObjectURL(url);
   };
+  const exportEvidenceJson = () => {
+    const source = manifest?.sources?.chicago_crime_observations;
+    const payload = {
+      export_type: "chicago_observation_evidence",
+      schema_version: 1,
+      generated_at: new Date().toISOString(),
+      filters: { query: q.trim() || null, row_limit: 2500 },
+      retrieved_at: manifest?.retrieved_at ?? null,
+      provenance: {
+        dataset_id: source?.dataset_id ?? null,
+        aggregation: source?.aggregation ?? null,
+        snapshot_file: source?.source_snapshot?.file ?? null,
+        sha256: source?.source_snapshot?.sha256 ?? null,
+        source_url: source?.source_snapshot?.source_url ?? null,
+      },
+      semantics:
+        "Grouped Chicago record co-occurrence by IUCR, Chicago-published FBI field, and reporting year; this does not establish semantic equivalence.",
+      items: evidenceRows.map((observation) => {
+        const classification = catalogByCode.get(observation.iucr);
+        return {
+          iucr: observation.iucr,
+          primary_description: classification?.primary_description ?? null,
+          secondary_description: classification?.secondary_description ?? null,
+          chicago_published_fbi_code: observation.fbi_code,
+          reporting_year: observation.year,
+          grouped_records: observation.records,
+          evidence_type: "observed_records",
+          relationship_semantics:
+            "Observed record co-occurrence; this is not a semantic equivalence assertion.",
+        };
+      }),
+    };
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(payload, null, 2)], {
+        type: "application/json;charset=utf-8",
+      }),
+    );
+    const anchor = document.createElement("a");
+    const retrievedDate =
+      manifest?.retrieved_at?.slice(0, 10).replace(/-/g, "") ?? "snapshot";
+    anchor.href = url;
+    anchor.download = `chicago-observation-evidence-${retrievedDate}-filtered.json`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <main className="research-page">
@@ -430,6 +475,14 @@ export default function ResearchWorkspace({ path }: Props) {
                   <Download size={14} />
                   {route === "evidence" ? "Export evidence CSV" : "Export CSV"}
                 </button>
+                {route === "evidence" && (
+                  <button
+                    className="research-button"
+                    onClick={exportEvidenceJson}
+                  >
+                    <Download size={14} /> Export JSON
+                  </button>
+                )}
                 {route === "crosswalk" && (
                   <button
                     className="research-button"

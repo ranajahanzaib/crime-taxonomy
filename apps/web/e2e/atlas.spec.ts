@@ -402,7 +402,7 @@ test("crosswalk exports filtered observed pairs with provenance as JSON", async 
   expect(JSON.stringify(payload)).not.toContain("01B");
 });
 
-test("evidence CSV retains filtered year groups and source provenance", async ({ page }) => {
+test("evidence exports filtered year groups and source provenance as CSV and JSON", async ({ page }) => {
   await page.route("**/data/iucr.json", (route) =>
     route.fulfill({
       contentType: "application/json",
@@ -475,6 +475,41 @@ test("evidence CSV retains filtered year groups and source provenance", async ({
   expect(csv).toContain(`"${"d".repeat(64)}","https://example.test/observations","2026-05-02T09:30:00Z"`);
   expect(csv).toContain("not establish semantic equivalence");
   expect(csv).not.toContain("0130");
+
+  const jsonDownloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export JSON" }).click();
+  const jsonDownload = await jsonDownloadPromise;
+  expect(jsonDownload.suggestedFilename()).toBe(
+    "chicago-observation-evidence-20260502-filtered.json",
+  );
+  const jsonPath = await jsonDownload.path();
+  expect(jsonPath).not.toBeNull();
+  const payload = JSON.parse(await readFile(jsonPath!, "utf8"));
+  expect(payload).toMatchObject({
+    export_type: "chicago_observation_evidence",
+    schema_version: 1,
+    filters: { query: "01A", row_limit: 2500 },
+    retrieved_at: "2026-05-02T09:30:00Z",
+    provenance: {
+      dataset_id: "ijzp-q8t2",
+      aggregation: "count by IUCR, Chicago FBI field, and year",
+      snapshot_file: "data/raw/observations.json",
+      sha256: "d".repeat(64),
+      source_url: "https://example.test/observations",
+    },
+  });
+  expect(payload.items).toHaveLength(2);
+  expect(payload.items.map((item: { reporting_year: number }) => item.reporting_year)).toEqual([2020, 2021]);
+  expect(payload.items[0]).toMatchObject({
+    iucr: "0110",
+    primary_description: "HOMICIDE",
+    secondary_description: 'FIRST DEGREE, "MURDER"',
+    chicago_published_fbi_code: "01A",
+    grouped_records: 12,
+    evidence_type: "observed_records",
+  });
+  expect(payload.semantics).toContain("does not establish semantic equivalence");
+  expect(JSON.stringify(payload)).not.toContain("0130");
 });
 
 test("atlas remains usable across the planned viewport widths", async ({ page }) => {
