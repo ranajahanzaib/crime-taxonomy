@@ -129,6 +129,23 @@ test("atlas exports the current graph as a documented SVG", async ({ page }) => 
   expect(parsed.parseError).toBeUndefined();
 });
 
+test("atlas exports a high-resolution PNG", async ({ page }) => {
+  await page.goto("/");
+
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export graph as PNG" }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/^crime-taxonomy-atlas-.*\.png$/);
+
+  const filePath = await download.path();
+  expect(filePath).not.toBeNull();
+  const png = await readFile(filePath!);
+  expect([...png.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+  expect(png.readUInt32BE(16)).toBe(3120);
+  expect(png.readUInt32BE(20)).toBe(2280);
+  expect(png.length).toBeGreaterThan(10_000);
+});
+
 test("atlas exports the filtered graph as valid GraphML", async ({ page }) => {
   await page.route("**/data/iucr.json", (route) =>
     route.fulfill({

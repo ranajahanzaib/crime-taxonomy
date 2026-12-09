@@ -212,8 +212,8 @@ export default function Atlas() {
     URL.revokeObjectURL(url);
   }
 
-  function exportSvg() {
-    if (!graphSvgRef.current) return;
+  function createExportSvg() {
+    if (!graphSvgRef.current) return null;
 
     const namespace = "http://www.w3.org/2000/svg";
     const svg = graphSvgRef.current.cloneNode(true) as SVGSVGElement;
@@ -269,6 +269,21 @@ export default function Atlas() {
     addLegendText(620, "Observed co-occurrence · not equivalence");
     svg.append(legend);
 
+    const sourceNote = document.createElementNS(namespace, "text");
+    sourceNote.setAttribute("x", "28");
+    sourceNote.setAttribute("y", "754");
+    sourceNote.setAttribute("fill", "#b9c0c9");
+    sourceNote.setAttribute("font-family", "Arial, sans-serif");
+    sourceNote.setAttribute("font-size", "10");
+    sourceNote.textContent = `Source snapshot retrieved ${sourceDate || "date unavailable"}. Observed co-occurrence does not establish semantic equivalence.`;
+    svg.append(sourceNote);
+
+    return svg;
+  }
+
+  function exportSvg() {
+    const svg = createExportSvg();
+    if (!svg) return;
     const serialized = new XMLSerializer().serializeToString(svg);
     const url = URL.createObjectURL(new Blob([serialized], { type: "image/svg+xml;charset=utf-8" }));
     const link = document.createElement("a");
@@ -276,6 +291,44 @@ export default function Atlas() {
     link.download = `crime-taxonomy-atlas-${new Date().toISOString().slice(0, 10)}.svg`;
     link.click();
     URL.revokeObjectURL(url);
+  }
+
+  function exportPng() {
+    const svg = createExportSvg();
+    if (!svg) return;
+    const width = 3120;
+    const height = 2280;
+    svg.setAttribute("width", String(width));
+    svg.setAttribute("height", String(height));
+    const svgUrl = URL.createObjectURL(
+      new Blob([new XMLSerializer().serializeToString(svg)], {
+        type: "image/svg+xml;charset=utf-8",
+      }),
+    );
+    const image = new Image();
+    image.onerror = () => URL.revokeObjectURL(svgUrl);
+    image.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext("2d");
+      if (!context) {
+        URL.revokeObjectURL(svgUrl);
+        return;
+      }
+      context.drawImage(image, 0, 0, width, height);
+      canvas.toBlob((blob) => {
+        URL.revokeObjectURL(svgUrl);
+        if (!blob) return;
+        const pngUrl = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = pngUrl;
+        link.download = `crime-taxonomy-atlas-${new Date().toISOString().slice(0, 10)}.png`;
+        link.click();
+        URL.revokeObjectURL(pngUrl);
+      }, "image/png");
+    };
+    image.src = svgUrl;
   }
 
   const nodeMap = new Map(displayed.nodes.map(n => [n.id, n]));
@@ -354,7 +407,7 @@ export default function Atlas() {
         </svg>
         {tableOpen&&<div className="atlas-table-overlay"><div className="table-heading"><div><div className="eyebrow">Accessible classification list</div><div className="table-sub">Current Chicago IUCR catalog · {displayed.nodes.filter(n=>n.kind==="iucr").length} shown</div></div><button className="close-button" aria-label="Close classification table" onClick={()=>setTableOpen(false)}><X size={16}/></button></div><table><thead><tr><th scope="col">IUCR</th><th scope="col">Primary description</th><th scope="col">Secondary description</th><th scope="col">Index</th><th scope="col">Status</th></tr></thead><tbody>{displayed.nodes.filter(n=>n.kind==="iucr").map(n=><tr key={n.id} onClick={()=>openSelection(n)}><td className="mono"><button className="table-code-button" aria-label={`Inspect IUCR ${n.label}: ${n.record?.secondary_description}`} onClick={e=>{e.stopPropagation();openSelection(n)}}>{n.label}</button></td><td>{n.record?.primary_description}</td><td>{n.record?.secondary_description}</td><td>{n.record?.index_code}</td><td>{n.record?.active?"Active":"Inactive"}</td></tr>)}</tbody></table></div>}
         <div className="graph-legend"><span className="legend-item"><span className="swatch" style={{background:"var(--lime)"}}/> IUCR code</span><span className="legend-item"><span className="swatch" style={{background:"var(--cyan)"}}/> Chicago FBI field</span><span className="legend-item"><span className="legend-line"/> Catalog family</span><span className="legend-item"><span className="legend-dash"/> Observed in records</span></div>
-        <div className="graph-tools"><button className="toolbtn" title="Zoom in" aria-label="Zoom in" onClick={()=>setZoom(z=>Math.min(2.4,z*1.15))}><Plus size={15}/></button><button className="toolbtn" title="Zoom out" aria-label="Zoom out" onClick={()=>setZoom(z=>Math.max(.55,z/1.15))}><Minus size={15}/></button><button className="toolbtn" title="Fit graph" aria-label="Fit graph" onClick={()=>{setZoom(.86);setPan({x:0,y:0})}}><Crosshair size={14}/></button><button ref={tableToggleRef} className={`toolbtn ${tableOpen?"on":""}`} title="Browse classifications as a table" aria-label="Browse classifications as a table" aria-pressed={tableOpen} onClick={()=>setTableOpen(!tableOpen)}><List size={14}/></button><button className="toolbtn" title="Export graph as GraphML" aria-label="Export graph as GraphML" onClick={exportGraphMl}><Download size={14}/></button><button className="toolbtn" title="Export graph as SVG" aria-label="Export graph as SVG" onClick={exportSvg}><Download size={14}/></button><button className="toolbtn" title="Export graph as JSON" aria-label="Export graph as JSON" onClick={exportData}><Download size={14}/></button><button className="toolbtn" title="Show selection details" aria-label="Show selection details" onClick={()=>setRightOpen(!rightOpen)}><Layers3 size={14}/></button></div>
+        <div className="graph-tools"><button className="toolbtn" title="Zoom in" aria-label="Zoom in" onClick={()=>setZoom(z=>Math.min(2.4,z*1.15))}><Plus size={15}/></button><button className="toolbtn" title="Zoom out" aria-label="Zoom out" onClick={()=>setZoom(z=>Math.max(.55,z/1.15))}><Minus size={15}/></button><button className="toolbtn" title="Fit graph" aria-label="Fit graph" onClick={()=>{setZoom(.86);setPan({x:0,y:0})}}><Crosshair size={14}/></button><button ref={tableToggleRef} className={`toolbtn ${tableOpen?"on":""}`} title="Browse classifications as a table" aria-label="Browse classifications as a table" aria-pressed={tableOpen} onClick={()=>setTableOpen(!tableOpen)}><List size={14}/></button><button className="toolbtn" title="Export graph as GraphML" aria-label="Export graph as GraphML" onClick={exportGraphMl}><Download size={14}/></button><button className="toolbtn" title="Export graph as SVG" aria-label="Export graph as SVG" onClick={exportSvg}><Download size={14}/></button><button className="toolbtn" title="Export graph as PNG" aria-label="Export graph as PNG" onClick={exportPng}><Download size={14}/></button><button className="toolbtn" title="Export graph as JSON" aria-label="Export graph as JSON" onClick={exportData}><Download size={14}/></button><button className="toolbtn" title="Show selection details" aria-label="Show selection details" onClick={()=>setRightOpen(!rightOpen)}><Layers3 size={14}/></button></div>
       </section>
       <aside className={`side right ${rightOpen?"open":""}`}>
         <div className="selection-header"><p className="section-label" style={{margin:0}}>Classification inspector</p><button className="close-button" aria-label="Close inspector" onClick={()=>{setRightOpen(false);setSelected(null)}}><X size={15}/></button></div>
