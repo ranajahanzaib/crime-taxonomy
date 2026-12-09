@@ -18,6 +18,20 @@ type Observation = {
   year: number;
   records: number;
 };
+type SourceManifest = {
+  retrieved_at?: string;
+  sources?: {
+    chicago_iucr_catalog?: {
+      dataset_id?: string;
+      title?: string;
+      catalog_snapshot?: {
+        file?: string;
+        sha256?: string;
+        source_url?: string;
+      };
+    };
+  };
+};
 type Props = { path: string[] };
 const plural = new Intl.NumberFormat("en-US");
 const subscribeToLocation = (callback: () => void) => {
@@ -32,6 +46,7 @@ export default function ResearchWorkspace({ path }: Props) {
   const codeParam = path[0] === "classification" ? path[1] : undefined;
   const [catalog, setCatalog] = useState<IUCR[]>([]);
   const [observations, setObservations] = useState<Observation[]>([]);
+  const [manifest, setManifest] = useState<SourceManifest | null>(null);
   const [q, setQ] = useState("");
   const locationSearch = useSyncExternalStore(
     subscribeToLocation,
@@ -53,10 +68,12 @@ export default function ResearchWorkspace({ path }: Props) {
     Promise.all([
       fetch("/data/iucr.json").then((r) => r.json()),
       fetch("/data/observations.json").then((r) => r.json()),
+      fetch("/data/manifest.json").then((r) => r.json()),
     ])
-      .then(([codes, obs]) => {
+      .then(([codes, obs, sourceManifest]: [IUCR[], Observation[], SourceManifest]) => {
         setCatalog(codes);
         setObservations(obs);
+        setManifest(sourceManifest);
       })
       .catch(() => {});
   }, []);
@@ -102,6 +119,50 @@ export default function ResearchWorkspace({ path }: Props) {
       .toLowerCase()
       .includes(q.toLowerCase()),
   );
+  const exportCatalogCsv = () => {
+    const source = manifest?.sources?.chicago_iucr_catalog;
+    const columns = [
+      "iucr",
+      "primary_description",
+      "secondary_description",
+      "index_code",
+      "active",
+      "source_dataset_id",
+      "source_title",
+      "source_snapshot_file",
+      "source_sha256",
+      "source_url",
+      "retrieved_at",
+    ];
+    const rows = filteredCatalog.map((entry) => [
+      entry.iucr,
+      entry.primary_description,
+      entry.secondary_description,
+      entry.index_code,
+      entry.active,
+      source?.dataset_id,
+      source?.title,
+      source?.catalog_snapshot?.file,
+      source?.catalog_snapshot?.sha256,
+      source?.catalog_snapshot?.source_url,
+      manifest?.retrieved_at,
+    ]);
+    const csvCell = (value: unknown) =>
+      `"${String(value ?? "").replace(/"/g, '""')}"`;
+    const csv = [columns, ...rows]
+      .map((row) => row.map(csvCell).join(","))
+      .join("\r\n");
+    const url = URL.createObjectURL(
+      new Blob([csv], { type: "text/csv;charset=utf-8" }),
+    );
+    const anchor = document.createElement("a");
+    const retrievedDate =
+      manifest?.retrieved_at?.slice(0, 10).replace(/-/g, "") ?? "snapshot";
+    anchor.href = url;
+    anchor.download = `chicago-iucr-catalog-${retrievedDate}-filtered.csv`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
   const pairs = [...pairCounts]
     .map(([key, count]) => {
       const [iucr, fbi] = key.split("|");
@@ -169,7 +230,16 @@ export default function ResearchWorkspace({ path }: Props) {
 
         {route === "explore" && (
           <>
-            <ResearchSearch value={q} onChange={setQ} />
+            <div className="research-actions">
+              <ResearchSearch value={q} onChange={setQ} />
+              <button
+                className="research-button"
+                onClick={exportCatalogCsv}
+                disabled={catalog.length === 0}
+              >
+                <Download size={14} /> Export filtered catalog CSV
+              </button>
+            </div>
             <div className="research-meta">
               {plural.format(filteredCatalog.length)} of{" "}
               {plural.format(catalog.length)} current IUCR catalog entries

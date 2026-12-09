@@ -137,6 +137,71 @@ test("core research routes render their page heading", async ({ page }) => {
   }
 });
 
+test("taxonomy browser exports filtered catalog rows with source provenance", async ({ page }) => {
+  await page.route("**/data/iucr.json", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify([
+        {
+          iucr: "1212",
+          primary_description: 'THEFT, "OTHER"\nTYPE',
+          secondary_description: 'VALUE, "HIGH"',
+          index_code: "I",
+          active: true,
+        },
+        {
+          iucr: "3434",
+          primary_description: "BATTERY",
+          secondary_description: "SIMPLE",
+          index_code: "N",
+          active: false,
+        },
+      ]),
+    }),
+  );
+  await page.route("**/data/observations.json", (route) =>
+    route.fulfill({ contentType: "application/json", body: "[]" }),
+  );
+  await page.route("**/data/manifest.json", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        retrieved_at: "2026-04-03T12:00:00Z",
+        sources: {
+          chicago_iucr_catalog: {
+            dataset_id: "iucr-test",
+            title: "Test catalog",
+            catalog_snapshot: {
+              file: "data/raw/catalog.json",
+              sha256: "a".repeat(64),
+              source_url: "https://example.test/catalog",
+            },
+          },
+        },
+      }),
+    }),
+  );
+
+  await page.goto("/explore");
+  await expect(page.getByText("2 of 2 current IUCR catalog entries")).toBeVisible();
+  await page.getByRole("textbox", { name: "Filter classifications" }).fill("1212");
+  await expect(page.getByText("1 of 2 current IUCR catalog entries")).toBeVisible();
+
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export filtered catalog CSV" }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toBe("chicago-iucr-catalog-20260403-filtered.csv");
+
+  const filePath = await download.path();
+  expect(filePath).not.toBeNull();
+  const csv = await readFile(filePath!, "utf8");
+  expect(csv).toContain('"iucr","primary_description","secondary_description","index_code","active","source_dataset_id"');
+  expect(csv).toContain('"1212","THEFT, ""OTHER""\nTYPE","VALUE, ""HIGH""","I","true"');
+  expect(csv).toContain('"iucr-test","Test catalog","data/raw/catalog.json"');
+  expect(csv).toContain(`"${"a".repeat(64)}","https://example.test/catalog","2026-04-03T12:00:00Z"`);
+  expect(csv).not.toContain("3434");
+});
+
 test("atlas remains usable across the planned viewport widths", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator(".graph-sub")).toContainText("Explore 434 IUCR codes");
