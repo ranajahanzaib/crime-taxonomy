@@ -183,6 +183,13 @@ export default function ResearchWorkspace({ path }: Props) {
         .includes(q.toLowerCase()),
     )
     .sort((a, b) => b.count - a.count);
+  const evidenceRows = observations
+    .filter((observation) =>
+      `${observation.iucr} ${observation.fbi_code} ${observation.year} ${catalogByCode.get(observation.iucr)?.secondary_description ?? ""}`
+        .toLowerCase()
+        .includes(q.toLowerCase()),
+    )
+    .slice(0, 2500);
   const code = catalogByCode.get(codeParam ?? "");
   const associated = observations.filter((o) => o.iucr === codeParam);
   const recordsFor = (candidate: string) =>
@@ -259,6 +266,61 @@ export default function ResearchWorkspace({ path }: Props) {
       manifest?.retrieved_at?.slice(0, 10).replace(/-/g, "") ?? "snapshot";
     anchor.href = url;
     anchor.download = `chicago-observed-crosswalk-${retrievedDate}-filtered.json`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
+  const exportEvidenceCsv = () => {
+    const source = manifest?.sources?.chicago_crime_observations;
+    const semantics =
+      "Grouped Chicago record co-occurrence; this does not establish semantic equivalence.";
+    const columns = [
+      "iucr",
+      "primary_description",
+      "secondary_description",
+      "chicago_published_fbi_code",
+      "reporting_year",
+      "grouped_records",
+      "evidence_type",
+      "relationship_semantics",
+      "source_dataset_id",
+      "source_aggregation",
+      "source_snapshot_file",
+      "source_sha256",
+      "source_url",
+      "retrieved_at",
+    ];
+    const rows = evidenceRows.map((observation) => {
+      const classification = catalogByCode.get(observation.iucr);
+      return [
+        observation.iucr,
+        classification?.primary_description,
+        classification?.secondary_description,
+        observation.fbi_code,
+        observation.year,
+        observation.records,
+        "observed_records",
+        semantics,
+        source?.dataset_id,
+        source?.aggregation,
+        source?.source_snapshot?.file,
+        source?.source_snapshot?.sha256,
+        source?.source_snapshot?.source_url,
+        manifest?.retrieved_at,
+      ];
+    });
+    const csvCell = (value: unknown) =>
+      `"${String(value ?? "").replace(/"/g, '""')}"`;
+    const csv = [columns, ...rows]
+      .map((row) => row.map(csvCell).join(","))
+      .join("\r\n");
+    const url = URL.createObjectURL(
+      new Blob([csv], { type: "text/csv;charset=utf-8" }),
+    );
+    const anchor = document.createElement("a");
+    const retrievedDate =
+      manifest?.retrieved_at?.slice(0, 10).replace(/-/g, "") ?? "snapshot";
+    anchor.href = url;
+    anchor.download = `chicago-observation-evidence-${retrievedDate}-filtered.csv`;
     anchor.click();
     URL.revokeObjectURL(url);
   };
@@ -359,9 +421,14 @@ export default function ResearchWorkspace({ path }: Props) {
                 )}
                 <button
                   className="research-button"
-                  onClick={() => exportCsv(pairs, `${route}-observations.csv`)}
+                  onClick={() =>
+                    route === "evidence"
+                      ? exportEvidenceCsv()
+                      : exportCsv(pairs, `${route}-observations.csv`)
+                  }
                 >
-                  <Download size={14} /> Export CSV
+                  <Download size={14} />
+                  {route === "evidence" ? "Export evidence CSV" : "Export CSV"}
                 </button>
                 {route === "crosswalk" && (
                   <button
@@ -423,14 +490,7 @@ export default function ResearchWorkspace({ path }: Props) {
                 </thead>
                 <tbody>
                   {route === "evidence"
-                    ? observations
-                        .filter((o) =>
-                          `${o.iucr} ${o.fbi_code} ${o.year} ${catalogByCode.get(o.iucr)?.secondary_description ?? ""}`
-                            .toLowerCase()
-                            .includes(q.toLowerCase()),
-                        )
-                        .slice(0, 2500)
-                        .map((o, i) => (
+                    ? evidenceRows.map((o, i) => (
                           <tr key={`${o.iucr}-${o.fbi_code}-${o.year}-${i}`}>
                             <td className="mono">
                               <Link href={`/classification/${o.iucr}`}>
