@@ -305,6 +305,103 @@ test("taxonomy browser exports filtered catalog rows with source provenance", as
   expect(csv).not.toContain("3434");
 });
 
+test("crosswalk exports filtered observed pairs with provenance as JSON", async ({ page }) => {
+  await page.route("**/data/iucr.json", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify([
+        {
+          iucr: "0110",
+          primary_description: "HOMICIDE",
+          secondary_description: "FIRST DEGREE MURDER",
+          index_code: "I",
+          active: true,
+        },
+        {
+          iucr: "0130",
+          primary_description: "HOMICIDE",
+          secondary_description: "SECOND DEGREE MURDER",
+          index_code: "I",
+          active: true,
+        },
+      ]),
+    }),
+  );
+  await page.route("**/data/observations.json", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify([
+        { iucr: "0110", fbi_code: "01A", year: 2020, records: 12 },
+        { iucr: "0130", fbi_code: "01B", year: 2020, records: 5 },
+      ]),
+    }),
+  );
+  await page.route("**/data/manifest.json", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        retrieved_at: "2026-05-02T09:30:00Z",
+        sources: {
+          chicago_iucr_catalog: {
+            dataset_id: "c7ck-438e",
+            title: "Chicago IUCR catalog",
+            catalog_snapshot: {
+              file: "data/raw/catalog.json",
+              sha256: "c".repeat(64),
+              source_url: "https://example.test/catalog",
+            },
+          },
+          chicago_crime_observations: {
+            dataset_id: "ijzp-q8t2",
+            aggregation: "count by IUCR, Chicago FBI field, and year",
+            source_snapshot: {
+              file: "data/raw/observations.json",
+              sha256: "d".repeat(64),
+              source_url: "https://example.test/observations",
+            },
+          },
+        },
+      }),
+    }),
+  );
+
+  await page.goto("/crosswalk");
+  await expect(page.getByText("2 observed IUCR / Chicago FBI code pairs")).toBeVisible();
+  await page.getByRole("textbox", { name: "Filter classifications" }).fill("01A");
+  await expect(page.getByText("1 observed IUCR / Chicago FBI code pairs")).toBeVisible();
+
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export JSON" }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toBe("chicago-observed-crosswalk-20260502-filtered.json");
+
+  const filePath = await download.path();
+  expect(filePath).not.toBeNull();
+  const payload = JSON.parse(await readFile(filePath!, "utf8"));
+  expect(payload.export_type).toBe("observed_crosswalk");
+  expect(payload.filters.query).toBe("01A");
+  expect(payload.retrieval_date).toBe("2026-05-02T09:30:00Z");
+  expect(payload.provenance.catalog.dataset_id).toBe("c7ck-438e");
+  expect(payload.provenance.catalog.sha256).toBe("c".repeat(64));
+  expect(payload.provenance.observations.dataset_id).toBe("ijzp-q8t2");
+  expect(payload.provenance.observations.sha256).toBe("d".repeat(64));
+  expect(payload.items).toHaveLength(1);
+  expect(payload.items[0]).toMatchObject({
+    source: {
+      system_id: "chicago-iucr",
+      code: "0110",
+      description: "FIRST DEGREE MURDER",
+    },
+    target: { system_id: "chicago-fbi-field", code: "01A" },
+    relationship_type: "observed_association",
+    observed_record_count: 12,
+    evidence_type: "observed_records",
+  });
+  expect(payload.items[0].semantics).toContain("not a semantic equivalence assertion");
+  expect(payload.semantics).toContain("does not establish semantic equivalence");
+  expect(JSON.stringify(payload)).not.toContain("01B");
+});
+
 test("atlas remains usable across the planned viewport widths", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator(".graph-sub")).toContainText("Explore 434 IUCR codes");
