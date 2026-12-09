@@ -58,10 +58,12 @@ lint:
 format:
 	cargo fmt --all
 	cd ingestion && uv run --locked ruff format
+	$(PNPM) --filter @crime-taxonomy/web exec prettier --write .
 
 format-check:
 	cargo fmt --all -- --check
 	cd ingestion && uv run --locked ruff format --check
+	$(PNPM) --filter @crime-taxonomy/web format:check
 
 export:
 	python3 scripts/export_csv.py
