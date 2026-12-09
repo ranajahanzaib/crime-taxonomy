@@ -129,6 +129,92 @@ test("atlas exports the current graph as a documented SVG", async ({ page }) => 
   expect(parsed.parseError).toBeUndefined();
 });
 
+test("atlas exports the filtered graph as valid GraphML", async ({ page }) => {
+  await page.route("**/data/iucr.json", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify([
+        {
+          iucr: "1212",
+          primary_description: "THEFT & <PROPERTY>",
+          secondary_description: 'ENTRY "FORCIBLE"',
+          index_code: "I",
+          active: true,
+        },
+        {
+          iucr: "3434",
+          primary_description: "ROBBERY",
+          secondary_description: "STRONG ARM",
+          index_code: "N",
+          active: true,
+        },
+      ]),
+    }),
+  );
+  await page.route("**/data/observations.json", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify([
+        { iucr: "1212", fbi_code: "01A", year: 2020, records: 17 },
+      ]),
+    }),
+  );
+  await page.route("**/data/manifest.json", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ retrieved_at: "2026-04-03T12:00:00Z" }),
+    }),
+  );
+
+  await page.goto("/");
+  await expect(page.locator(".graph-sub")).toContainText("Explore 2 IUCR codes");
+  const graph = page.locator(".graph-canvas");
+  const initialNodeCount = await graph.locator("[data-node-id]").count();
+  await page.getByRole("textbox", { name: "Search classifications" }).fill("1212");
+  await expect(graph.locator("[data-node-id]")).toHaveCount(3);
+  expect(await graph.locator("[data-node-id]").count()).toBeLessThan(initialNodeCount);
+
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export graph as GraphML" }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/^crime-taxonomy-atlas-.*\.graphml$/);
+
+  const filePath = await download.path();
+  expect(filePath).not.toBeNull();
+  const graphMl = await readFile(filePath!, "utf8");
+  expect(graphMl).toContain("THEFT &amp; &lt;PROPERTY&gt;");
+  const parsed = await page.evaluate((contents) => {
+    const xml = new DOMParser().parseFromString(contents, "application/xml");
+    const namespace = "http://graphml.graphdrawing.org/xmlns";
+    const graphElement = xml.getElementsByTagNameNS(namespace, "graph")[0];
+    const nodes = [...xml.getElementsByTagNameNS(namespace, "node")];
+    const edges = [...xml.getElementsByTagNameNS(namespace, "edge")];
+    const value = (element: Element, key: string) =>
+      [...element.children].find((child) => child.localName === "data" && child.getAttribute("key") === key)?.textContent;
+    const observedEdge = edges.find((edge) => value(edge, "relationship_kind") === "observed");
+    return {
+      root: xml.documentElement.localName,
+      parseError: xml.querySelector("parsererror")?.textContent,
+      nodeCount: nodes.length,
+      edgeCount: edges.length,
+      sourceDate: value(graphElement, "source_retrieved_at"),
+      labels: nodes.map((node) => value(node, "node_label")),
+      observedCount: observedEdge && value(observedEdge, "observed_records"),
+      observedSemantics: observedEdge && value(observedEdge, "relationship_semantics"),
+      hasUnfilteredNode: nodes.some((node) => node.getAttribute("id") === "iucr:3434"),
+    };
+  }, graphMl);
+  expect(parsed.root).toBe("graphml");
+  expect(parsed.parseError).toBeUndefined();
+  expect(parsed.nodeCount).toBe(3);
+  expect(parsed.edgeCount).toBe(2);
+  expect(parsed.sourceDate).toBe("2026-04-03T12:00:00Z");
+  expect(parsed.labels).toContain('THEFT & <PROPERTY> — ENTRY "FORCIBLE"');
+  expect(parsed.observedCount).toBe("17");
+  expect(parsed.observedSemantics).toContain("not semantic equivalence");
+  expect(parsed.hasUnfilteredNode).toBe(false);
+});
+
 test("core research routes render their page heading", async ({ page }) => {
   for (const route of ["/explore", "/crosswalk", "/crosswalk/matrix", "/ambiguities"]) {
     const response = await page.goto(route);
