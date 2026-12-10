@@ -22,6 +22,44 @@ test("atlas opens the accessible catalog and selects a classification", async ({
   await expect(page.getByText("Chicago IUCR classification")).toBeVisible();
 });
 
+test("atlas mobile panels respect the reduced-motion preference", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => matchMedia("(prefers-reduced-motion: reduce)").matches,
+      ),
+    )
+    .toBe(true);
+
+  const panelTransitionMs = (selector: string) =>
+    page.locator(selector).evaluate((element) => {
+      const duration =
+        getComputedStyle(element).transitionDuration.split(",")[0];
+      return Number.parseFloat(duration) * (duration.endsWith("ms") ? 1 : 1000);
+    });
+
+  for (const selector of [".side.left", ".side.right"]) {
+    await expect.poll(() => panelTransitionMs(selector)).toBeLessThan(0.1);
+  }
+
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => matchMedia("(prefers-reduced-motion: reduce)").matches,
+      ),
+    )
+    .toBe(false);
+  for (const selector of [".side.left", ".side.right"]) {
+    await expect.poll(() => panelTransitionMs(selector)).toBeGreaterThan(100);
+  }
+});
+
 test("atlas table selection works with Enter and Space", async ({ page }) => {
   await page.goto("/");
   await page
