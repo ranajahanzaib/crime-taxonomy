@@ -1182,7 +1182,11 @@ export default function Atlas() {
             </button>
           </div>
         </section>
-        <aside className={`side right ${rightOpen ? "open" : ""}`}>
+        <aside
+          id="classification-inspector"
+          aria-label="Classification inspector"
+          className={`side right ${rightOpen ? "open" : ""}`}
+        >
           <div className="selection-header">
             <p className="section-label" style={{ margin: 0 }}>
               Classification inspector
