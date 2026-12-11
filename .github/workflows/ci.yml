@@ -61,6 +61,7 @@ jobs:
       - run: pnpm --filter @crime-taxonomy/web build
       - run: pnpm --filter @crime-taxonomy/web exec playwright install --with-deps chromium
       - run: pnpm --filter @crime-taxonomy/web test:e2e
+      - run: pnpm --filter @crime-taxonomy/web benchmark
 
   database:
     runs-on: ubuntu-latest

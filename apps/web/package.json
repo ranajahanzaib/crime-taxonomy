@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "format:check": "prettier --check .",
     "test:e2e": "playwright test",
+    "benchmark": "playwright test --config playwright.benchmark.config.ts",
     "generate:api-types": "openapi-typescript ../../docs/openapi.yaml -o lib/api-types.generated.ts"
   },
   "dependencies": {
