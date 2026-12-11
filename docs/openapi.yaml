@@ -294,6 +294,52 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/classifications/{id}/observations:
+    get:
+      operationId: listClassificationObservations
+      summary: List observed records associated with a classification
+      description: >-
+        Returns paginated observed co-occurrences from Chicago crime records.
+        These observations do not establish semantic equivalence between
+        classification namespaces.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: Clamped to 1 through 100; defaults to 50.
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: offset
+          in: query
+          description: Negative values are treated as zero.
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Paginated observations for the classification.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClassificationObservationPage'
+        '404':
+          description: Classification was not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/graph/statistics:
     get:
       operationId: getGraphStatistics
@@ -424,6 +470,34 @@ components:
         next_offset:
           type: [integer, 'null']
           description: Offset to request for the next page, or null when this is the last page.
+    ClassificationObservation:
+      type: object
+      required: [iucr_concept_id, iucr_code, chicago_fbi_concept_id, chicago_fbi_code, year, record_count, source_snapshot_id]
+      properties:
+        iucr_concept_id: { type: string }
+        iucr_code: { type: string }
+        chicago_fbi_concept_id: { type: string }
+        chicago_fbi_code: { type: string }
+        year: { type: integer }
+        record_count: { type: integer, format: int64, minimum: 0 }
+        source_snapshot_id: { type: integer, format: int64 }
+    ClassificationObservationPage:
+      type: object
+      required: [classification_id, items, limit, offset, has_more, next_offset, semantics]
+      properties:
+        classification_id: { type: string }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ClassificationObservation' }
+        limit: { type: integer }
+        offset: { type: integer }
+        has_more: { type: boolean }
+        next_offset:
+          type: [integer, 'null']
+          description: Offset to request for the next page, or null when this is the last page.
+        semantics:
+          type: string
+          const: Observed co-occurrence in Chicago crime records; this does not establish semantic equivalence.
     GraphStatistics:
       type: object
       required: [classifications, relationships, hierarchy_relationships, mapping_relationships, accepted_mappings, connected_components, hierarchy_cycles, orphan_classifications]
