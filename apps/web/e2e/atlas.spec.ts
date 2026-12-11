@@ -102,6 +102,61 @@ test("touch users can open, use, and close atlas controls", async ({
   }
 });
 
+test("touch selection opens the mobile inspector as a bottom sheet", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  try {
+    const page = await context.newPage();
+    await page.goto("/");
+    await page
+      .getByRole("button", { name: "Browse classifications as a table" })
+      .tap();
+    await page.getByRole("button", { name: /^Inspect IUCR 0110:/ }).tap();
+
+    const inspector = page.locator("#classification-inspector");
+    await expect(inspector).toHaveAttribute(
+      "aria-label",
+      "Classification inspector",
+    );
+    await expect(inspector).toHaveClass(/open/);
+    await expect(
+      inspector.getByText("Chicago IUCR classification", { exact: true }),
+    ).toBeVisible();
+
+    const geometry = await inspector.evaluate((element) => {
+      const panel = element.getBoundingClientRect();
+      const workspace = element.parentElement!.getBoundingClientRect();
+      return {
+        left: panel.left,
+        top: panel.top,
+        width: panel.width,
+        position: getComputedStyle(element).position,
+        bottom: getComputedStyle(element).bottom,
+        workspaceTop: workspace.top,
+        workspaceWidth: workspace.width,
+      };
+    });
+    expect(geometry.left).toBeCloseTo(0, 0);
+    expect(geometry.width).toBeCloseTo(geometry.workspaceWidth, 0);
+    expect(geometry.position).toBe("fixed");
+    expect(geometry.bottom).toBe("0px");
+    expect(geometry.top).toBeGreaterThan(geometry.workspaceTop);
+
+    await inspector.getByRole("button", { name: "Close inspector" }).tap();
+    await expect(inspector).not.toHaveClass(/open/);
+    await expect(
+      inspector.getByText("Chicago IUCR classification", { exact: true }),
+    ).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
+
 test("atlas table selection works with Enter and Space", async ({ page }) => {
   await page.goto("/");
   await page
