@@ -702,7 +702,9 @@ export default function Atlas() {
       <header className="topbar">
         <button
           className="mobile-menu"
-          aria-label="Open graph controls"
+          aria-label={leftOpen ? "Close graph controls" : "Open graph controls"}
+          aria-expanded={leftOpen}
+          aria-controls="atlas-controls"
           onClick={() => setLeftOpen(!leftOpen)}
         >
           <Menu size={17} />
@@ -738,7 +740,10 @@ export default function Atlas() {
         </div>
       </header>
       <section className="workspace">
-        <aside className={`side left ${leftOpen ? "open" : ""}`}>
+        <aside
+          id="atlas-controls"
+          className={`side left ${leftOpen ? "open" : ""}`}
+        >
           <p className="section-label">Atlas controls</p>
           <div className="control-group">
             <div className="control-title">
