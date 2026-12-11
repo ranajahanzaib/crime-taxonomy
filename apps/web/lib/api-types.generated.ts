@@ -186,6 +186,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/classifications/{id}/observations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List observed records associated with a classification
+         * @description Returns paginated observed co-occurrences from Chicago crime records. These observations do not establish semantic equivalence between classification namespaces.
+         */
+        get: operations["listClassificationObservations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/graph/statistics": {
         parameters: {
             query?: never;
@@ -298,6 +318,28 @@ export interface components {
             has_more: boolean;
             /** @description Offset to request for the next page, or null when this is the last page. */
             next_offset: number | null;
+        };
+        ClassificationObservation: {
+            iucr_concept_id: string;
+            iucr_code: string;
+            chicago_fbi_concept_id: string;
+            chicago_fbi_code: string;
+            year: number;
+            /** Format: int64 */
+            record_count: number;
+            /** Format: int64 */
+            source_snapshot_id: number;
+        };
+        ClassificationObservationPage: {
+            classification_id: string;
+            items: components["schemas"]["ClassificationObservation"][];
+            limit: number;
+            offset: number;
+            has_more: boolean;
+            /** @description Offset to request for the next page, or null when this is the last page. */
+            next_offset: number | null;
+            /** @constant */
+            semantics: "Observed co-occurrence in Chicago crime records; this does not establish semantic equivalence.";
         };
         GraphStatistics: {
             classifications: number;
@@ -675,6 +717,60 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Classification"];
+                };
+            };
+            /** @description Classification was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listClassificationObservations: {
+        parameters: {
+            query?: {
+                /** @description Clamped to 1 through 100; defaults to 50. */
+                limit?: number;
+                /** @description Negative values are treated as zero. */
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated observations for the classification. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassificationObservationPage"];
                 };
             };
             /** @description Classification was not found. */
