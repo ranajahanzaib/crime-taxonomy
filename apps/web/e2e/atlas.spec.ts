@@ -229,6 +229,71 @@ test("atlas graph supports spatial keyboard navigation with one tab stop", async
   await expect(graph.locator(":focus")).toHaveCount(0);
 });
 
+test("touch pinches zoom the atlas graph within supported limits", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  try {
+    const page = await context.newPage();
+    await page.goto("/");
+    const graph = page.locator(".graph-canvas");
+    const graphGroup = graph.locator(":scope > g");
+    const currentZoom = async () =>
+      graphGroup.evaluate((element) => {
+        const match = element
+          .getAttribute("transform")
+          ?.match(/scale\(([^)]+)\)/);
+        return Number(match?.[1]);
+      });
+
+    const dispatchTouches = async (
+      type: "touchstart" | "touchmove" | "touchend",
+      points: number[],
+    ) =>
+      page.evaluate(
+        ({ type, points }) => {
+          const graphElement = document.querySelector(".graph-canvas")!;
+          const touches = points.map(
+            (x, index) =>
+              new Touch({
+                identifier: index,
+                target: graphElement,
+                clientX: x,
+                clientY: 180,
+              }),
+          );
+          graphElement.dispatchEvent(
+            new TouchEvent(type, {
+              bubbles: true,
+              cancelable: true,
+              touches: type === "touchend" ? [] : touches,
+              targetTouches: type === "touchend" ? [] : touches,
+              changedTouches: touches,
+            }),
+          );
+        },
+        { type, points },
+      );
+
+    expect(await currentZoom()).toBe(1);
+    await dispatchTouches("touchstart", [100, 200]);
+    await dispatchTouches("touchmove", [75, 225]);
+    await expect.poll(currentZoom).toBeCloseTo(1.5);
+
+    await dispatchTouches("touchmove", [25, 275]);
+    await expect.poll(currentZoom).toBe(2.4);
+    await dispatchTouches("touchmove", [149, 151]);
+    await expect.poll(currentZoom).toBe(0.55);
+    await dispatchTouches("touchend", []);
+  } finally {
+    await context.close();
+  }
+});
+
 test("atlas inspector exposes observed code relationships and empty states", async ({
   page,
 }) => {
