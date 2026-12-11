@@ -631,11 +631,24 @@ export default function Atlas() {
         second.clientY - first.clientY,
       );
       setDrag(null);
+    } else if (
+      event.touches.length === 1 &&
+      event.target === event.currentTarget
+    ) {
+      const touch = event.touches.item(0)!;
+      setDrag({ x: touch.clientX, y: touch.clientY, px: pan.x, py: pan.y });
     }
   };
   const canvasTouchMove = (event: React.TouchEvent<SVGSVGElement>) => {
     if (event.touches.length !== 2) {
       pinchDistanceRef.current = null;
+      const touch = event.touches.item(0);
+      if (touch && drag) {
+        setPan({
+          x: drag.px + touch.clientX - drag.x,
+          y: drag.py + touch.clientY - drag.y,
+        });
+      }
       return;
     }
 
@@ -654,7 +667,14 @@ export default function Atlas() {
     pinchDistanceRef.current = distance;
   };
   const canvasTouchEnd = (event: React.TouchEvent<SVGSVGElement>) => {
-    if (event.touches.length < 2) pinchDistanceRef.current = null;
+    if (event.touches.length < 2) {
+      pinchDistanceRef.current = null;
+      setDrag(null);
+    }
+  };
+  const canvasTouchCancel = () => {
+    pinchDistanceRef.current = null;
+    setDrag(null);
   };
   const openSelection = (node: Node) => {
     setSelected(node);
@@ -909,6 +929,7 @@ export default function Atlas() {
             onTouchStart={canvasTouchStart}
             onTouchMove={canvasTouchMove}
             onTouchEnd={canvasTouchEnd}
+            onTouchCancel={canvasTouchCancel}
             onWheel={(e) => {
               e.preventDefault();
               setZoom((z) =>
