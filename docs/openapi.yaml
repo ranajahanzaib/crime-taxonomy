@@ -340,6 +340,51 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/classifications/{id}/history:
+    get:
+      operationId: listClassificationHistory
+      summary: List recorded taxonomy changes for a classification
+      description: >-
+        Returns only events persisted in taxonomy_changes. An empty result
+        does not prove that no historical change occurred.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: Clamped to 1 through 100; defaults to 50.
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: offset
+          in: query
+          description: Negative values are treated as zero.
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Paginated recorded change events for the classification.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClassificationHistoryPage'
+        '404':
+          description: Classification was not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/graph/statistics:
     get:
       operationId: getGraphStatistics
@@ -498,6 +543,38 @@ components:
         semantics:
           type: string
           const: Observed co-occurrence in Chicago crime records; this does not establish semantic equivalence.
+    ClassificationHistoryItem:
+      type: object
+      required: [id, classification_id, system_id, from_release_id, to_release_id, change_type, before_value, after_value, detected_at]
+      properties:
+        id: { type: integer, format: int64 }
+        classification_id: { type: string }
+        system_id: { type: string }
+        from_release_id: { type: [string, 'null'] }
+        to_release_id: { type: string }
+        change_type:
+          type: string
+          enum: [added, removed, label_changed, status_changed, definition_changed]
+        before_value: { type: [object, 'null'], additionalProperties: true }
+        after_value: { type: [object, 'null'], additionalProperties: true }
+        detected_at: { type: string, format: date-time }
+    ClassificationHistoryPage:
+      type: object
+      required: [classification_id, items, limit, offset, has_more, next_offset, semantics]
+      properties:
+        classification_id: { type: string }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ClassificationHistoryItem' }
+        limit: { type: integer }
+        offset: { type: integer }
+        has_more: { type: boolean }
+        next_offset:
+          type: [integer, 'null']
+          description: Offset to request for the next page, or null when this is the last page.
+        semantics:
+          type: string
+          const: Only recorded taxonomy change events are returned; an empty result does not prove that no historical change occurred.
     GraphStatistics:
       type: object
       required: [classifications, relationships, hierarchy_relationships, mapping_relationships, accepted_mappings, connected_components, hierarchy_cycles, orphan_classifications]

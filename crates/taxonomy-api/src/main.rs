@@ -129,6 +129,30 @@ struct ClassificationObservationPage {
     semantics: &'static str,
 }
 
+#[derive(Serialize)]
+struct ClassificationHistoryItem {
+    id: i64,
+    classification_id: String,
+    system_id: String,
+    from_release_id: Option<String>,
+    to_release_id: String,
+    change_type: String,
+    before_value: Option<serde_json::Value>,
+    after_value: Option<serde_json::Value>,
+    detected_at: String,
+}
+
+#[derive(Serialize)]
+struct ClassificationHistoryPage {
+    classification_id: String,
+    items: Vec<ClassificationHistoryItem>,
+    limit: i64,
+    offset: i64,
+    has_more: bool,
+    next_offset: Option<i64>,
+    semantics: &'static str,
+}
+
 fn page<T>(mut items: Vec<T>, limit: i64, offset: i64) -> Page<T> {
     let has_more = items.len() > limit as usize;
     items.truncate(limit as usize);
@@ -588,6 +612,99 @@ async fn classification_observations(
         .into_response()
 }
 
+async fn classification_history(
+    State(state): State<Arc<AppState>>,
+    Path(classification_id): Path<String>,
+    Query(params): Query<ObservationQuery>,
+) -> impl IntoResponse {
+    let Some(pool) = &state.database else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"database_unavailable"})),
+        )
+            .into_response();
+    };
+    let limit = params.limit.unwrap_or(50).clamp(1, 100);
+    let offset = params.offset.unwrap_or(0).max(0);
+
+    match sqlx::query_scalar::<_, String>("SELECT id FROM classification_concepts WHERE id = $1")
+        .bind(&classification_id)
+        .fetch_optional(pool)
+        .await
+    {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({"error":"classification_not_found"})),
+            )
+                .into_response();
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    }
+
+    let rows = match sqlx::query(
+        "SELECT event.id, event.concept_id, event.system_id, event.from_release_id, \
+         event.to_release_id, event.change_type, event.before_value, event.after_value, \
+         to_char(event.detected_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS detected_at \
+         FROM taxonomy_changes AS event \
+         WHERE event.concept_id = $1 \
+         ORDER BY event.detected_at DESC, event.id DESC \
+         LIMIT $2 OFFSET $3",
+    )
+    .bind(&classification_id)
+    .bind(limit + 1)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+
+    let items = rows
+        .iter()
+        .map(|row| ClassificationHistoryItem {
+            id: row.get("id"),
+            classification_id: row.get("concept_id"),
+            system_id: row.get("system_id"),
+            from_release_id: row.get("from_release_id"),
+            to_release_id: row.get("to_release_id"),
+            change_type: row.get("change_type"),
+            before_value: row.get("before_value"),
+            after_value: row.get("after_value"),
+            detected_at: row.get("detected_at"),
+        })
+        .collect();
+    let page = page(items, limit, offset);
+
+    (
+        StatusCode::OK,
+        Json(ClassificationHistoryPage {
+            classification_id,
+            items: page.items,
+            limit: page.limit,
+            offset: page.offset,
+            has_more: page.has_more,
+            next_offset: page.next_offset,
+            semantics: "Only recorded taxonomy change events are returned; an empty result does not prove that no historical change occurred.",
+        }),
+    )
+        .into_response()
+}
+
 async fn graph_health() -> Json<serde_json::Value> {
     let graph = TaxonomyGraph::default();
     Json(serde_json::json!({ "engine": "taxonomy-core", "statistics": graph.statistics() }))
@@ -634,6 +751,10 @@ async fn main() {
             "/api/v1/classifications/{id}/observations",
             get(classification_observations),
         )
+        .route(
+            "/api/v1/classifications/{id}/history",
+            get(classification_history),
+        )
         .route("/api/v1/search", get(classifications))
         .route("/api/v1/graph/statistics", get(graph_health))
         .with_state(state)
@@ -654,8 +775,8 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        AppState, ObservationQuery, classification_observations, page, source_snapshots, sources,
-        system_releases,
+        AppState, ObservationQuery, classification_history, classification_observations, page,
+        source_snapshots, sources, system_releases,
     };
     use axum::{body::to_bytes, extract::State, http::StatusCode, response::IntoResponse};
     use petgraph::{algo::is_cyclic_directed, graph::DiGraph};
@@ -1098,6 +1219,179 @@ mod tests {
             .unwrap();
         sqlx::query("DELETE FROM taxonomy_releases WHERE id = $1")
             .bind(&release_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn classification_history_endpoint_reports_unconfigured_database() {
+        let response = classification_history(
+            State(Arc::new(AppState { database: None })),
+            axum::extract::Path("iucr-test".to_string()),
+            axum::extract::Query(ObservationQuery {
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["error"], "database_unavailable");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the migrated PostgreSQL service"]
+    async fn classification_history_endpoint_paginates_persisted_events() {
+        let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+        let pool = PgPool::connect(&database_url).await.unwrap();
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+            .to_string();
+        let concept_id = format!("api-test-history-{unique}");
+        let earlier_release_id = format!("api-test-history-earlier-{unique}");
+        let later_release_id = format!("api-test-history-later-{unique}");
+
+        sqlx::query(
+            "INSERT INTO classification_concepts (id, system_id, external_code) \
+             VALUES ($1, 'chicago-iucr', $2)",
+        )
+        .bind(&concept_id)
+        .bind(format!("H{unique}"))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        for (release_id, label) in [
+            (&earlier_release_id, format!("API history earlier {unique}")),
+            (&later_release_id, format!("API history later {unique}")),
+        ] {
+            sqlx::query(
+                "INSERT INTO taxonomy_releases \
+                 (id, system_id, label, source_url, retrieved_at) \
+                 VALUES ($1, 'chicago-iucr', $2, 'https://example.invalid/release', now())",
+            )
+            .bind(release_id)
+            .bind(label)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        let state = State(Arc::new(AppState {
+            database: Some(pool.clone()),
+        }));
+        let empty = classification_history(
+            state.clone(),
+            axum::extract::Path(concept_id.clone()),
+            axum::extract::Query(ObservationQuery {
+                limit: Some(10),
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(empty.status(), StatusCode::OK);
+        let body = to_bytes(empty.into_body(), 1024).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"], serde_json::json!([]));
+        assert!(
+            payload["semantics"]
+                .as_str()
+                .unwrap()
+                .contains("does not prove")
+        );
+
+        sqlx::query(
+            "INSERT INTO taxonomy_changes \
+             (system_id, from_release_id, to_release_id, concept_id, change_type, before_value, after_value, detected_at) \
+             VALUES \
+             ('chicago-iucr', $1, $2, $3, 'label_changed', '{\"label\":\"Old\"}'::jsonb, '{\"label\":\"New\"}'::jsonb, now() - interval '1 day'), \
+             ('chicago-iucr', $2, $1, $3, 'status_changed', '{\"active\":false}'::jsonb, '{\"active\":true}'::jsonb, now())",
+        )
+        .bind(&earlier_release_id)
+        .bind(&later_release_id)
+        .bind(&concept_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let first_page = classification_history(
+            state.clone(),
+            axum::extract::Path(concept_id.clone()),
+            axum::extract::Query(ObservationQuery {
+                limit: Some(1),
+                offset: Some(0),
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(first_page.status(), StatusCode::OK);
+        let body = to_bytes(first_page.into_body(), 1024).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"].as_array().unwrap().len(), 1);
+        assert_eq!(payload["items"][0]["change_type"], "status_changed");
+        assert_eq!(payload["items"][0]["from_release_id"], later_release_id);
+        assert_eq!(payload["items"][0]["to_release_id"], earlier_release_id);
+        assert_eq!(payload["items"][0]["before_value"]["active"], false);
+        assert!(
+            payload["items"][0]["detected_at"]
+                .as_str()
+                .unwrap()
+                .ends_with('Z')
+        );
+        assert_eq!(payload["has_more"], true);
+        assert_eq!(payload["next_offset"], 1);
+
+        let last_page = classification_history(
+            state,
+            axum::extract::Path(concept_id.clone()),
+            axum::extract::Query(ObservationQuery {
+                limit: Some(1),
+                offset: Some(1),
+            }),
+        )
+        .await
+        .into_response();
+        let body = to_bytes(last_page.into_body(), 1024).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"][0]["change_type"], "label_changed");
+        assert_eq!(payload["items"][0]["after_value"]["label"], "New");
+        assert_eq!(payload["has_more"], false);
+        assert!(payload["next_offset"].is_null());
+
+        let missing = classification_history(
+            State(Arc::new(AppState {
+                database: Some(pool.clone()),
+            })),
+            axum::extract::Path(format!("missing-{unique}")),
+            axum::extract::Query(ObservationQuery {
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+
+        sqlx::query("DELETE FROM taxonomy_changes WHERE concept_id = $1")
+            .bind(&concept_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM classification_concepts WHERE id = $1")
+            .bind(&concept_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM taxonomy_releases WHERE id IN ($1, $2)")
+            .bind(&earlier_release_id)
+            .bind(&later_release_id)
             .execute(&pool)
             .await
             .unwrap();

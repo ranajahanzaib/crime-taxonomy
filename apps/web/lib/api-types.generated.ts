@@ -206,6 +206,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/classifications/{id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List recorded taxonomy changes for a classification
+         * @description Returns only events persisted in taxonomy_changes. An empty result does not prove that no historical change occurred.
+         */
+        get: operations["listClassificationHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/graph/statistics": {
         parameters: {
             query?: never;
@@ -340,6 +360,35 @@ export interface components {
             next_offset: number | null;
             /** @constant */
             semantics: "Observed co-occurrence in Chicago crime records; this does not establish semantic equivalence.";
+        };
+        ClassificationHistoryItem: {
+            /** Format: int64 */
+            id: number;
+            classification_id: string;
+            system_id: string;
+            from_release_id: string | null;
+            to_release_id: string;
+            /** @enum {string} */
+            change_type: "added" | "removed" | "label_changed" | "status_changed" | "definition_changed";
+            before_value: {
+                [key: string]: unknown;
+            } | null;
+            after_value: {
+                [key: string]: unknown;
+            } | null;
+            /** Format: date-time */
+            detected_at: string;
+        };
+        ClassificationHistoryPage: {
+            classification_id: string;
+            items: components["schemas"]["ClassificationHistoryItem"][];
+            limit: number;
+            offset: number;
+            has_more: boolean;
+            /** @description Offset to request for the next page, or null when this is the last page. */
+            next_offset: number | null;
+            /** @constant */
+            semantics: "Only recorded taxonomy change events are returned; an empty result does not prove that no historical change occurred.";
         };
         GraphStatistics: {
             classifications: number;
@@ -771,6 +820,60 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ClassificationObservationPage"];
+                };
+            };
+            /** @description Classification was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listClassificationHistory: {
+        parameters: {
+            query?: {
+                /** @description Clamped to 1 through 100; defaults to 50. */
+                limit?: number;
+                /** @description Negative values are treated as zero. */
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated recorded change events for the classification. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassificationHistoryPage"];
                 };
             };
             /** @description Classification was not found. */
