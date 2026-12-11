@@ -153,6 +153,40 @@ struct ClassificationHistoryPage {
     semantics: &'static str,
 }
 
+#[derive(Deserialize)]
+struct HierarchyQuery {
+    release_id: String,
+    direction: Option<String>,
+    max_depth: Option<i32>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+#[derive(Serialize)]
+struct HierarchyItem {
+    classification_id: String,
+    system_id: String,
+    release_id: String,
+    code: String,
+    label: String,
+    depth: i32,
+    relationship_type: String,
+}
+
+#[derive(Serialize)]
+struct ClassificationHierarchyPage {
+    classification_id: String,
+    release_id: String,
+    direction: String,
+    max_depth: i32,
+    items: Vec<HierarchyItem>,
+    limit: i64,
+    offset: i64,
+    has_more: bool,
+    next_offset: Option<i64>,
+    semantics: &'static str,
+}
+
 fn page<T>(mut items: Vec<T>, limit: i64, offset: i64) -> Page<T> {
     let has_more = items.len() > limit as usize;
     items.truncate(limit as usize);
@@ -705,6 +739,157 @@ async fn classification_history(
         .into_response()
 }
 
+async fn classification_hierarchy(
+    State(state): State<Arc<AppState>>,
+    Path(classification_id): Path<String>,
+    Query(params): Query<HierarchyQuery>,
+) -> impl IntoResponse {
+    let direction = params.direction.as_deref().unwrap_or("ancestors");
+    if !matches!(direction, "ancestors" | "descendants") {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error":"invalid_hierarchy_direction"})),
+        )
+            .into_response();
+    }
+    let Some(pool) = &state.database else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"database_unavailable"})),
+        )
+            .into_response();
+    };
+    let max_depth = params.max_depth.unwrap_or(4).clamp(1, 8);
+    let limit = params.limit.unwrap_or(50).clamp(1, 100);
+    let offset = params.offset.unwrap_or(0).max(0);
+
+    match sqlx::query_scalar::<_, i32>(
+        "SELECT 1 FROM classification_concepts AS concept \
+         JOIN classification_versions AS version ON version.concept_id = concept.id \
+         JOIN taxonomy_releases AS release ON release.id = version.release_id \
+         WHERE concept.id = $1 AND version.release_id = $2 \
+         AND concept.system_id = release.system_id",
+    )
+    .bind(&classification_id)
+    .bind(&params.release_id)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({"error":"classification_release_not_found"})),
+            )
+                .into_response();
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    }
+
+    let rows = match sqlx::query(
+        "WITH RECURSIVE hierarchy_edges AS (\
+           SELECT CASE WHEN relationship_type IN ('belongs_to', 'narrower_than') \
+                       THEN source_concept_id ELSE target_concept_id END AS child_id, \
+                  CASE WHEN relationship_type IN ('belongs_to', 'narrower_than') \
+                       THEN target_concept_id ELSE source_concept_id END AS parent_id, \
+                  relationship_type \
+           FROM classification_relationships AS relationship \
+           JOIN classification_concepts AS source_concept \
+             ON source_concept.id = relationship.source_concept_id \
+           JOIN classification_concepts AS target_concept \
+             ON target_concept.id = relationship.target_concept_id \
+           JOIN classification_versions AS source_version \
+             ON source_version.concept_id = source_concept.id AND source_version.release_id = relationship.release_id \
+           JOIN classification_versions AS target_version \
+             ON target_version.concept_id = target_concept.id AND target_version.release_id = relationship.release_id \
+           WHERE relationship.release_id = $2 \
+             AND relationship.relationship_type IN ('belongs_to', 'broader_than', 'narrower_than') \
+             AND source_concept.system_id = target_concept.system_id\
+         ), walk(concept_id, depth, path, relationship_type) AS (\
+           SELECT CASE WHEN $3 = 'ancestors' THEN edge.parent_id ELSE edge.child_id END, \
+                  1, ARRAY[$1::text, CASE WHEN $3 = 'ancestors' THEN edge.parent_id ELSE edge.child_id END], \
+                  edge.relationship_type \
+           FROM hierarchy_edges AS edge \
+           WHERE CASE WHEN $3 = 'ancestors' THEN edge.child_id ELSE edge.parent_id END = $1 \
+           UNION ALL \
+           SELECT CASE WHEN $3 = 'ancestors' THEN edge.parent_id ELSE edge.child_id END, \
+                  walk.depth + 1, \
+                  walk.path || CASE WHEN $3 = 'ancestors' THEN edge.parent_id ELSE edge.child_id END, \
+                  edge.relationship_type \
+           FROM walk \
+           JOIN hierarchy_edges AS edge \
+             ON CASE WHEN $3 = 'ancestors' THEN edge.child_id ELSE edge.parent_id END = walk.concept_id \
+           WHERE walk.depth < $4 \
+             AND NOT (CASE WHEN $3 = 'ancestors' THEN edge.parent_id ELSE edge.child_id END = ANY(walk.path))\
+         ), ranked AS (\
+           SELECT DISTINCT ON (walk.concept_id) \
+                  concept.id AS classification_id, concept.system_id, version.release_id, \
+                  concept.external_code AS code, version.label, walk.depth, walk.relationship_type \
+           FROM walk \
+           JOIN classification_concepts AS concept ON concept.id = walk.concept_id \
+           JOIN classification_versions AS version \
+             ON version.concept_id = concept.id AND version.release_id = $2 \
+           ORDER BY walk.concept_id, walk.depth, walk.relationship_type\
+         ) \
+         SELECT classification_id, system_id, release_id, code, label, depth, relationship_type \
+         FROM ranked ORDER BY depth, classification_id LIMIT $5 OFFSET $6",
+    )
+    .bind(&classification_id)
+    .bind(&params.release_id)
+    .bind(direction)
+    .bind(max_depth)
+    .bind(limit + 1)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+
+    let items = rows
+        .iter()
+        .map(|row| HierarchyItem {
+            classification_id: row.get("classification_id"),
+            system_id: row.get("system_id"),
+            release_id: row.get("release_id"),
+            code: row.get("code"),
+            label: row.get("label"),
+            depth: row.get("depth"),
+            relationship_type: row.get("relationship_type"),
+        })
+        .collect();
+    let page = page(items, limit, offset);
+    (
+        StatusCode::OK,
+        Json(ClassificationHierarchyPage {
+            classification_id,
+            release_id: params.release_id,
+            direction: direction.to_owned(),
+            max_depth,
+            items: page.items,
+            limit: page.limit,
+            offset: page.offset,
+            has_more: page.has_more,
+            next_offset: page.next_offset,
+            semantics: "Only persisted hierarchy relationships in the requested release are traversed; hierarchy does not imply cross-system equivalence.",
+        }),
+    )
+        .into_response()
+}
+
 async fn graph_health() -> Json<serde_json::Value> {
     let graph = TaxonomyGraph::default();
     Json(serde_json::json!({ "engine": "taxonomy-core", "statistics": graph.statistics() }))
@@ -755,6 +940,10 @@ async fn main() {
             "/api/v1/classifications/{id}/history",
             get(classification_history),
         )
+        .route(
+            "/api/v1/classifications/{id}/hierarchy",
+            get(classification_hierarchy),
+        )
         .route("/api/v1/search", get(classifications))
         .route("/api/v1/graph/statistics", get(graph_health))
         .with_state(state)
@@ -775,8 +964,9 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        AppState, ObservationQuery, classification_history, classification_observations, page,
-        source_snapshots, sources, system_releases,
+        AppState, HierarchyQuery, ObservationQuery, classification_hierarchy,
+        classification_history, classification_observations, page, source_snapshots, sources,
+        system_releases,
     };
     use axum::{body::to_bytes, extract::State, http::StatusCode, response::IntoResponse};
     use petgraph::{algo::is_cyclic_directed, graph::DiGraph};
@@ -1241,6 +1431,256 @@ mod tests {
         let body = to_bytes(response.into_body(), 1024).await.unwrap();
         let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(payload["error"], "database_unavailable");
+    }
+
+    #[tokio::test]
+    async fn classification_hierarchy_endpoint_reports_unconfigured_database() {
+        let response = classification_hierarchy(
+            State(Arc::new(AppState { database: None })),
+            axum::extract::Path("iucr-test".to_string()),
+            axum::extract::Query(HierarchyQuery {
+                release_id: "release-test".to_string(),
+                direction: None,
+                max_depth: None,
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["error"], "database_unavailable");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the migrated PostgreSQL service"]
+    async fn classification_hierarchy_endpoint_traverses_persisted_release_edges() {
+        let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+        let pool = PgPool::connect(&database_url).await.unwrap();
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+            .to_string();
+        let release_id = format!("api-test-hierarchy-release-{unique}");
+        let root_id = format!("api-test-hierarchy-root-{unique}");
+        let parent_id = format!("api-test-hierarchy-parent-{unique}");
+        let child_id = format!("api-test-hierarchy-child-{unique}");
+        let isolated_id = format!("api-test-hierarchy-isolated-{unique}");
+
+        sqlx::query(
+            "INSERT INTO taxonomy_releases \
+             (id, system_id, label, source_url, retrieved_at) \
+             VALUES ($1, 'chicago-iucr', $2, 'https://example.invalid/release', now())",
+        )
+        .bind(&release_id)
+        .bind(format!("API hierarchy release {unique}"))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        for (concept_id, suffix) in [
+            (&root_id, "ROOT"),
+            (&parent_id, "PARENT"),
+            (&child_id, "CHILD"),
+            (&isolated_id, "ISOLATED"),
+        ] {
+            sqlx::query(
+                "INSERT INTO classification_concepts (id, system_id, external_code) \
+                 VALUES ($1, 'chicago-iucr', $2)",
+            )
+            .bind(concept_id)
+            .bind(format!("H{suffix}{unique}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO classification_versions (concept_id, release_id, label, raw_record) \
+                 VALUES ($1, $2, $3, '{}'::jsonb)",
+            )
+            .bind(concept_id)
+            .bind(&release_id)
+            .bind(format!("API hierarchy {suffix} {unique}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        sqlx::query(
+            "INSERT INTO classification_relationships \
+             (release_id, source_concept_id, target_concept_id, relationship_type) \
+             VALUES ($1, $2, $3, 'belongs_to'), ($1, $4, $3, 'broader_than'), \
+                    ($1, $4, $2, 'belongs_to')",
+        )
+        .bind(&release_id)
+        .bind(&child_id)
+        .bind(&parent_id)
+        .bind(&root_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let state = State(Arc::new(AppState {
+            database: Some(pool.clone()),
+        }));
+        let empty = classification_hierarchy(
+            state.clone(),
+            axum::extract::Path(isolated_id.clone()),
+            axum::extract::Query(HierarchyQuery {
+                release_id: release_id.clone(),
+                direction: None,
+                max_depth: None,
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(empty.status(), StatusCode::OK);
+        let body = to_bytes(empty.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"], serde_json::json!([]));
+
+        let ancestors = classification_hierarchy(
+            state.clone(),
+            axum::extract::Path(child_id.clone()),
+            axum::extract::Query(HierarchyQuery {
+                release_id: release_id.clone(),
+                direction: None,
+                max_depth: Some(1),
+                limit: Some(10),
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(ancestors.status(), StatusCode::OK);
+        let body = to_bytes(ancestors.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"].as_array().unwrap().len(), 1);
+        assert_eq!(payload["items"][0]["classification_id"], parent_id);
+        assert_eq!(payload["items"][0]["depth"], 1);
+        assert_eq!(payload["items"][0]["relationship_type"], "belongs_to");
+
+        let first_page = classification_hierarchy(
+            State(Arc::new(AppState {
+                database: Some(pool.clone()),
+            })),
+            axum::extract::Path(child_id.clone()),
+            axum::extract::Query(HierarchyQuery {
+                release_id: release_id.clone(),
+                direction: None,
+                max_depth: Some(8),
+                limit: Some(1),
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        let body = to_bytes(first_page.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"][0]["classification_id"], parent_id);
+        assert_eq!(payload["has_more"], true);
+        assert_eq!(payload["next_offset"], 1);
+
+        let last_page = classification_hierarchy(
+            State(Arc::new(AppState {
+                database: Some(pool.clone()),
+            })),
+            axum::extract::Path(child_id.clone()),
+            axum::extract::Query(HierarchyQuery {
+                release_id: release_id.clone(),
+                direction: None,
+                max_depth: Some(8),
+                limit: Some(1),
+                offset: Some(1),
+            }),
+        )
+        .await
+        .into_response();
+        let body = to_bytes(last_page.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"][0]["classification_id"], root_id);
+        assert_eq!(payload["has_more"], false);
+        assert!(payload["next_offset"].is_null());
+
+        let descendants = classification_hierarchy(
+            state.clone(),
+            axum::extract::Path(root_id.clone()),
+            axum::extract::Query(HierarchyQuery {
+                release_id: release_id.clone(),
+                direction: Some("descendants".to_string()),
+                max_depth: Some(8),
+                limit: Some(10),
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(descendants.status(), StatusCode::OK);
+        let body = to_bytes(descendants.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let ids: Vec<_> = payload["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["classification_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, vec![parent_id.as_str(), child_id.as_str()]);
+
+        let invalid_direction = classification_hierarchy(
+            state.clone(),
+            axum::extract::Path(root_id.clone()),
+            axum::extract::Query(HierarchyQuery {
+                release_id: release_id.clone(),
+                direction: Some("mappings".to_string()),
+                max_depth: None,
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(invalid_direction.status(), StatusCode::BAD_REQUEST);
+
+        let unknown_release = classification_hierarchy(
+            state,
+            axum::extract::Path(root_id.clone()),
+            axum::extract::Query(HierarchyQuery {
+                release_id: format!("missing-{unique}"),
+                direction: None,
+                max_depth: None,
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(unknown_release.status(), StatusCode::NOT_FOUND);
+
+        sqlx::query("DELETE FROM classification_relationships WHERE release_id = $1")
+            .bind(&release_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM classification_versions WHERE release_id = $1")
+            .bind(&release_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM classification_concepts WHERE id = ANY($1)")
+            .bind(vec![&root_id, &parent_id, &child_id, &isolated_id])
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM taxonomy_releases WHERE id = $1")
+            .bind(&release_id)
+            .execute(&pool)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

@@ -226,6 +226,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/classifications/{id}/hierarchy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Traverse a classification hierarchy within a release
+         * @description Traverses only persisted hierarchy relationships for the requested release. Hierarchy edges do not imply cross-system equivalence.
+         */
+        get: operations["getClassificationHierarchy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/graph/statistics": {
         parameters: {
             query?: never;
@@ -389,6 +409,31 @@ export interface components {
             next_offset: number | null;
             /** @constant */
             semantics: "Only recorded taxonomy change events are returned; an empty result does not prove that no historical change occurred.";
+        };
+        HierarchyItem: {
+            classification_id: string;
+            system_id: string;
+            release_id: string;
+            code: string;
+            label: string;
+            depth: number;
+            /** @enum {string} */
+            relationship_type: "belongs_to" | "broader_than" | "narrower_than";
+        };
+        ClassificationHierarchyPage: {
+            classification_id: string;
+            release_id: string;
+            /** @enum {string} */
+            direction: "ancestors" | "descendants";
+            max_depth: number;
+            items: components["schemas"]["HierarchyItem"][];
+            limit: number;
+            offset: number;
+            has_more: boolean;
+            /** @description Offset to request for the next page, or null when this is the last page. */
+            next_offset: number | null;
+            /** @constant */
+            semantics: "Only persisted hierarchy relationships in the requested release are traversed; hierarchy does not imply cross-system equivalence.";
         };
         GraphStatistics: {
             classifications: number;
@@ -877,6 +922,74 @@ export interface operations {
                 };
             };
             /** @description Classification was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getClassificationHierarchy: {
+        parameters: {
+            query: {
+                release_id: string;
+                /** @description Traversal direction from the requested classification. */
+                direction?: "ancestors" | "descendants";
+                /** @description Clamped to 1 through 8; defaults to 4. */
+                max_depth?: number;
+                /** @description Clamped to 1 through 100; defaults to 50. */
+                limit?: number;
+                /** @description Negative values are treated as zero. */
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated hierarchy traversal results; an empty hierarchy returns no items. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassificationHierarchyPage"];
+                };
+            };
+            /** @description Direction must be ancestors or descendants. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Classification was not found in the requested release. */
             404: {
                 headers: {
                     [name: string]: unknown;
