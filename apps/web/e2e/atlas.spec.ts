@@ -294,6 +294,71 @@ test("touch pinches zoom the atlas graph within supported limits", async ({
   }
 });
 
+test("touch drag pans the atlas graph while node taps still select", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  try {
+    const page = await context.newPage();
+    await page.goto("/");
+    const graph = page.locator(".graph-canvas");
+    const graphGroup = graph.locator(":scope > g");
+    const panOffset = async () =>
+      graphGroup.evaluate((element) => {
+        const match = element
+          .getAttribute("transform")
+          ?.match(/^translate\(([-\d.]+) ([-\d.]+)\)/);
+        return { x: Number(match?.[1]), y: Number(match?.[2]) };
+      });
+    const dispatchTouch = async (
+      type: "touchstart" | "touchmove" | "touchend",
+      x: number | null,
+      y: number | null,
+    ) =>
+      page.evaluate(
+        ({ type, x, y }) => {
+          const graphElement = document.querySelector(".graph-canvas")!;
+          const touches =
+            x === null || y === null
+              ? []
+              : [
+                  new Touch({
+                    identifier: 0,
+                    target: graphElement,
+                    clientX: x,
+                    clientY: y,
+                  }),
+                ];
+          graphElement.dispatchEvent(
+            new TouchEvent(type, {
+              bubbles: true,
+              cancelable: true,
+              touches,
+              targetTouches: touches,
+              changedTouches: touches,
+            }),
+          );
+        },
+        { type, x, y },
+      );
+
+    expect(await panOffset()).toEqual({ x: 0, y: 0 });
+    await dispatchTouch("touchstart", 100, 100);
+    await dispatchTouch("touchmove", 130, 145);
+    await expect.poll(panOffset).toEqual({ x: 30, y: 45 });
+    await dispatchTouch("touchend", null, null);
+
+    await graph.locator("[data-node-id]").first().tap();
+    await expect(page.locator("#classification-inspector")).toHaveClass(/open/);
+  } finally {
+    await context.close();
+  }
+});
+
 test("atlas inspector exposes observed code relationships and empty states", async ({
   page,
 }) => {
