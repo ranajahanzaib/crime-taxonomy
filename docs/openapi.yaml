@@ -5,8 +5,9 @@ info:
   description: >-
     Current Axum API surface for health, metadata, systems, sources,
     classification lookup/search, persisted history, hierarchy, mapping
-    evidence, and graph statistics. Classification namespaces remain distinct;
-    observed associations do not imply semantic equivalence.
+    evidence, crosswalk mappings, and graph statistics. Classification
+    namespaces remain distinct; observed associations do not imply semantic
+    equivalence.
 servers:
   - url: http://localhost:8080
 paths:
@@ -494,6 +495,52 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/classifications/{id}/mappings:
+    get:
+      operationId: listClassificationMappings
+      summary: List persisted crosswalk mappings for a classification
+      description: >-
+        Returns stored mappings where the classification is the source or
+        target, preserving relationship direction, type, and lifecycle.
+        Candidate and observed mappings do not imply verified equivalence.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: Clamped to 1 through 100; defaults to 50.
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: offset
+          in: query
+          description: Negative values are treated as zero.
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Paginated stored mappings; no mappings yields an empty items array.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClassificationMappingPage'
+        '404':
+          description: Classification was not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/graph/statistics:
     get:
       operationId: getGraphStatistics
@@ -757,6 +804,41 @@ components:
         semantics:
           type: string
           const: Only persisted evidence attached to mappings involving this classification is returned; evidence does not by itself establish equivalence.
+    ClassificationMappingItem:
+      type: object
+      required: [id, source_concept_id, source_system_id, source_code, target_concept_id, target_system_id, target_code, relationship_type, lifecycle, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        source_concept_id: { type: string }
+        source_system_id: { type: string }
+        source_code: { type: string }
+        target_concept_id: { type: string }
+        target_system_id: { type: string }
+        target_code: { type: string }
+        relationship_type:
+          type: string
+          enum: [exact_match, close_match, related_match, observed_mapping, possible_mapping]
+        lifecycle:
+          type: string
+          enum: [candidate, reviewed, accepted, rejected]
+        created_at: { type: string, format: date-time }
+    ClassificationMappingPage:
+      type: object
+      required: [classification_id, items, limit, offset, has_more, next_offset, semantics]
+      properties:
+        classification_id: { type: string }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ClassificationMappingItem' }
+        limit: { type: integer }
+        offset: { type: integer }
+        has_more: { type: boolean }
+        next_offset:
+          type: [integer, 'null']
+          description: Offset to request for the next page, or null when this is the last page.
+        semantics:
+          type: string
+          const: Mappings are returned as stored with their direction, relationship type, and lifecycle; no missing mappings are inferred.
     GraphStatistics:
       type: object
       required: [classifications, relationships, hierarchy_relationships, mapping_relationships, accepted_mappings, connected_components, hierarchy_cycles, orphan_classifications]
