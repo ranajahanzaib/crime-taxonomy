@@ -83,6 +83,34 @@ struct SourceSnapshotList {
     items: Vec<SourceSnapshot>,
 }
 
+#[derive(Serialize)]
+struct ClassificationEvidenceItem {
+    id: i64,
+    mapping_id: i64,
+    source_concept_id: String,
+    source_system_id: String,
+    target_concept_id: String,
+    target_system_id: String,
+    relationship_type: String,
+    lifecycle: String,
+    evidence_type: String,
+    source_snapshot_id: Option<i64>,
+    observation_count: Option<i64>,
+    evidence: serde_json::Value,
+    retrieved_at: String,
+}
+
+#[derive(Serialize)]
+struct ClassificationEvidencePage {
+    classification_id: String,
+    items: Vec<ClassificationEvidenceItem>,
+    limit: i64,
+    offset: i64,
+    has_more: bool,
+    next_offset: Option<i64>,
+    semantics: &'static str,
+}
+
 #[derive(Deserialize)]
 struct ClassificationQuery {
     system_id: Option<String>,
@@ -890,6 +918,108 @@ async fn classification_hierarchy(
         .into_response()
 }
 
+async fn classification_evidence(
+    State(state): State<Arc<AppState>>,
+    Path(classification_id): Path<String>,
+    Query(params): Query<ObservationQuery>,
+) -> impl IntoResponse {
+    let Some(pool) = &state.database else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"database_unavailable"})),
+        )
+            .into_response();
+    };
+    let limit = params.limit.unwrap_or(50).clamp(1, 100);
+    let offset = params.offset.unwrap_or(0).max(0);
+
+    match sqlx::query_scalar::<_, i32>("SELECT 1 FROM classification_concepts WHERE id = $1")
+        .bind(&classification_id)
+        .fetch_optional(pool)
+        .await
+    {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({"error":"classification_not_found"})),
+            )
+                .into_response();
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    }
+
+    let rows = match sqlx::query(
+        "SELECT evidence_row.id, mapping.id AS mapping_id, \
+                mapping.source_concept_id, source.system_id AS source_system_id, \
+                mapping.target_concept_id, target.system_id AS target_system_id, \
+                mapping.relationship_type, mapping.lifecycle, evidence_row.evidence_type, \
+                evidence_row.source_snapshot_id, evidence_row.observation_count, evidence_row.evidence, \
+                to_char(evidence_row.retrieved_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS retrieved_at \
+         FROM mapping_evidence AS evidence_row \
+         JOIN crosswalk_mappings AS mapping ON mapping.id = evidence_row.mapping_id \
+         JOIN classification_concepts AS source ON source.id = mapping.source_concept_id \
+         JOIN classification_concepts AS target ON target.id = mapping.target_concept_id \
+         WHERE mapping.source_concept_id = $1 OR mapping.target_concept_id = $1 \
+         ORDER BY evidence_row.retrieved_at DESC, evidence_row.id DESC \
+         LIMIT $2 OFFSET $3",
+    )
+    .bind(&classification_id)
+    .bind(limit + 1)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+
+    let items = rows
+        .iter()
+        .map(|row| ClassificationEvidenceItem {
+            id: row.get("id"),
+            mapping_id: row.get("mapping_id"),
+            source_concept_id: row.get("source_concept_id"),
+            source_system_id: row.get("source_system_id"),
+            target_concept_id: row.get("target_concept_id"),
+            target_system_id: row.get("target_system_id"),
+            relationship_type: row.get("relationship_type"),
+            lifecycle: row.get("lifecycle"),
+            evidence_type: row.get("evidence_type"),
+            source_snapshot_id: row.get("source_snapshot_id"),
+            observation_count: row.get("observation_count"),
+            evidence: row.get("evidence"),
+            retrieved_at: row.get("retrieved_at"),
+        })
+        .collect();
+    let page = page(items, limit, offset);
+    (
+        StatusCode::OK,
+        Json(ClassificationEvidencePage {
+            classification_id,
+            items: page.items,
+            limit: page.limit,
+            offset: page.offset,
+            has_more: page.has_more,
+            next_offset: page.next_offset,
+            semantics: "Only persisted evidence attached to mappings involving this classification is returned; evidence does not by itself establish equivalence.",
+        }),
+    )
+        .into_response()
+}
+
 async fn graph_health() -> Json<serde_json::Value> {
     let graph = TaxonomyGraph::default();
     Json(serde_json::json!({ "engine": "taxonomy-core", "statistics": graph.statistics() }))
@@ -944,6 +1074,10 @@ async fn main() {
             "/api/v1/classifications/{id}/hierarchy",
             get(classification_hierarchy),
         )
+        .route(
+            "/api/v1/classifications/{id}/evidence",
+            get(classification_evidence),
+        )
         .route("/api/v1/search", get(classifications))
         .route("/api/v1/graph/statistics", get(graph_health))
         .with_state(state)
@@ -964,9 +1098,9 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        AppState, HierarchyQuery, ObservationQuery, classification_hierarchy,
-        classification_history, classification_observations, page, source_snapshots, sources,
-        system_releases,
+        AppState, HierarchyQuery, ObservationQuery, classification_evidence,
+        classification_hierarchy, classification_history, classification_observations, page,
+        source_snapshots, sources, system_releases,
     };
     use axum::{body::to_bytes, extract::State, http::StatusCode, response::IntoResponse};
     use petgraph::{algo::is_cyclic_directed, graph::DiGraph};
@@ -1453,6 +1587,172 @@ mod tests {
         let body = to_bytes(response.into_body(), 1024).await.unwrap();
         let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(payload["error"], "database_unavailable");
+    }
+
+    #[tokio::test]
+    async fn classification_evidence_endpoint_reports_unconfigured_database() {
+        let response = classification_evidence(
+            State(Arc::new(AppState { database: None })),
+            axum::extract::Path("iucr-test".to_string()),
+            axum::extract::Query(ObservationQuery {
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["error"], "database_unavailable");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the migrated PostgreSQL service"]
+    async fn classification_evidence_endpoint_returns_persisted_mapping_evidence() {
+        let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+        let pool = PgPool::connect(&database_url).await.unwrap();
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+            .to_string();
+        let classification_id = format!("api-test-evidence-source-{unique}");
+        let related_id = format!("api-test-evidence-target-{unique}");
+
+        for (concept_id, system_id, code) in [
+            (&classification_id, "chicago-iucr", "SRC"),
+            (&related_id, "chicago-fbi-field", "DST"),
+        ] {
+            sqlx::query(
+                "INSERT INTO classification_concepts (id, system_id, external_code) \
+                 VALUES ($1, $2, $3)",
+            )
+            .bind(concept_id)
+            .bind(system_id)
+            .bind(format!("{code}{unique}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        let state = State(Arc::new(AppState {
+            database: Some(pool.clone()),
+        }));
+        let empty = classification_evidence(
+            state.clone(),
+            axum::extract::Path(classification_id.clone()),
+            axum::extract::Query(ObservationQuery {
+                limit: Some(10),
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(empty.status(), StatusCode::OK);
+        let body = to_bytes(empty.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"], serde_json::json!([]));
+
+        sqlx::query(
+            "INSERT INTO crosswalk_mappings \
+             (source_concept_id, target_concept_id, relationship_type, lifecycle) \
+             VALUES ($1, $2, 'observed_mapping', 'candidate'), \
+                    ($2, $1, 'close_match', 'reviewed')",
+        )
+        .bind(&classification_id)
+        .bind(&related_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO mapping_evidence \
+             (mapping_id, evidence_type, observation_count, evidence, retrieved_at) \
+             SELECT id, 'observed_records', 12, '{\"years\":[2024]}'::jsonb, now() - interval '1 day' \
+             FROM crosswalk_mappings WHERE source_concept_id = $1 AND target_concept_id = $2 \
+             UNION ALL \
+             SELECT id, 'official_definition', NULL, '{\"reference\":\"catalog\"}'::jsonb, now() \
+             FROM crosswalk_mappings WHERE source_concept_id = $2 AND target_concept_id = $1",
+        )
+        .bind(&classification_id)
+        .bind(&related_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let first_page = classification_evidence(
+            state.clone(),
+            axum::extract::Path(classification_id.clone()),
+            axum::extract::Query(ObservationQuery {
+                limit: Some(1),
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(first_page.status(), StatusCode::OK);
+        let body = to_bytes(first_page.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"].as_array().unwrap().len(), 1);
+        assert_eq!(payload["items"][0]["source_concept_id"], related_id);
+        assert_eq!(payload["items"][0]["target_concept_id"], classification_id);
+        assert_eq!(payload["items"][0]["target_system_id"], "chicago-iucr");
+        assert_eq!(payload["items"][0]["evidence_type"], "official_definition");
+        assert_eq!(payload["items"][0]["evidence"]["reference"], "catalog");
+        assert_eq!(
+            payload["items"][0]["observation_count"],
+            serde_json::Value::Null
+        );
+        assert_eq!(payload["has_more"], true);
+        assert_eq!(payload["next_offset"], 1);
+
+        let last_page = classification_evidence(
+            state.clone(),
+            axum::extract::Path(classification_id.clone()),
+            axum::extract::Query(ObservationQuery {
+                limit: Some(1),
+                offset: Some(1),
+            }),
+        )
+        .await
+        .into_response();
+        let body = to_bytes(last_page.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"][0]["source_concept_id"], classification_id);
+        assert_eq!(payload["items"][0]["evidence_type"], "observed_records");
+        assert_eq!(payload["items"][0]["observation_count"], 12);
+        assert_eq!(payload["has_more"], false);
+        assert!(payload["next_offset"].is_null());
+
+        let missing = classification_evidence(
+            state,
+            axum::extract::Path(format!("missing-{unique}")),
+            axum::extract::Query(ObservationQuery {
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+
+        sqlx::query(
+            "DELETE FROM crosswalk_mappings \
+             WHERE source_concept_id = $1 OR target_concept_id = $1 \
+                OR source_concept_id = $2 OR target_concept_id = $2",
+        )
+        .bind(&classification_id)
+        .bind(&related_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("DELETE FROM classification_concepts WHERE id IN ($1, $2)")
+            .bind(&classification_id)
+            .bind(&related_id)
+            .execute(&pool)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

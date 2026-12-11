@@ -246,6 +246,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/classifications/{id}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List persisted mapping evidence for a classification
+         * @description Returns evidence records attached to stored mappings where the classification is the source or target. Evidence does not by itself establish equivalence.
+         */
+        get: operations["listClassificationEvidence"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/graph/statistics": {
         parameters: {
             query?: never;
@@ -434,6 +454,42 @@ export interface components {
             next_offset: number | null;
             /** @constant */
             semantics: "Only persisted hierarchy relationships in the requested release are traversed; hierarchy does not imply cross-system equivalence.";
+        };
+        ClassificationEvidenceItem: {
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            mapping_id: number;
+            source_concept_id: string;
+            source_system_id: string;
+            target_concept_id: string;
+            target_system_id: string;
+            /** @enum {string} */
+            relationship_type: "exact_match" | "close_match" | "related_match" | "observed_mapping" | "possible_mapping";
+            /** @enum {string} */
+            lifecycle: "candidate" | "reviewed" | "accepted" | "rejected";
+            /** @enum {string} */
+            evidence_type: "official_definition" | "official_crosswalk" | "observed_records" | "expert_review" | "conflicting_definition";
+            /** Format: int64 */
+            source_snapshot_id: number | null;
+            /** Format: int64 */
+            observation_count: number | null;
+            evidence: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            retrieved_at: string;
+        };
+        ClassificationEvidencePage: {
+            classification_id: string;
+            items: components["schemas"]["ClassificationEvidenceItem"][];
+            limit: number;
+            offset: number;
+            has_more: boolean;
+            /** @description Offset to request for the next page, or null when this is the last page. */
+            next_offset: number | null;
+            /** @constant */
+            semantics: "Only persisted evidence attached to mappings involving this classification is returned; evidence does not by itself establish equivalence.";
         };
         GraphStatistics: {
             classifications: number;
@@ -990,6 +1046,60 @@ export interface operations {
                 };
             };
             /** @description Classification was not found in the requested release. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listClassificationEvidence: {
+        parameters: {
+            query?: {
+                /** @description Clamped to 1 through 100; defaults to 50. */
+                limit?: number;
+                /** @description Negative values are treated as zero. */
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated stored mapping evidence; no records yields an empty items array. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassificationEvidencePage"];
+                };
+            };
+            /** @description Classification was not found. */
             404: {
                 headers: {
                     [name: string]: unknown;
