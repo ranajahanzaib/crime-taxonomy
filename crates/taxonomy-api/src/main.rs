@@ -33,6 +33,22 @@ struct Metadata {
     relationship_semantics: &'static str,
 }
 
+#[derive(Serialize)]
+struct Source {
+    id: String,
+    title: String,
+    publisher: String,
+    source_url: String,
+    dataset_id: Option<String>,
+    authority_level: String,
+    notes: String,
+}
+
+#[derive(Serialize)]
+struct SourceList {
+    items: Vec<Source>,
+}
+
 #[derive(Deserialize)]
 struct ClassificationQuery {
     system_id: Option<String>,
@@ -138,6 +154,44 @@ async fn systems(State(state): State<Arc<AppState>>) -> impl IntoResponse {
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({"error":"database_query_failed"})),
         ),
+    }
+}
+
+async fn sources(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let Some(pool) = &state.database else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"database_unavailable"})),
+        )
+            .into_response();
+    };
+    match sqlx::query(
+        "SELECT id, title, publisher, source_url, dataset_id, authority_level, notes \
+         FROM sources ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => {
+            let items = rows
+                .iter()
+                .map(|row| Source {
+                    id: row.get("id"),
+                    title: row.get("title"),
+                    publisher: row.get("publisher"),
+                    source_url: row.get("source_url"),
+                    dataset_id: row.get("dataset_id"),
+                    authority_level: row.get("authority_level"),
+                    notes: row.get("notes"),
+                })
+                .collect();
+            (StatusCode::OK, Json(SourceList { items })).into_response()
+        }
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"error":"database_query_failed"})),
+        )
+            .into_response(),
     }
 }
 
@@ -279,6 +333,7 @@ async fn main() {
         .route("/api/v1/ready", get(ready))
         .route("/api/v1/metadata", get(metadata))
         .route("/api/v1/systems", get(systems))
+        .route("/api/v1/sources", get(sources))
         .route("/api/v1/classifications", get(classifications))
         .route("/api/v1/classifications/{id}", get(classification))
         .route("/api/v1/search", get(classifications))
@@ -300,8 +355,50 @@ async fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::page;
+    use super::{AppState, page, sources};
+    use axum::{body::to_bytes, extract::State, http::StatusCode, response::IntoResponse};
     use petgraph::{algo::is_cyclic_directed, graph::DiGraph};
+    use sqlx::PgPool;
+    use std::{env, sync::Arc};
+
+    #[tokio::test]
+    #[ignore = "requires the migrated PostgreSQL service"]
+    async fn source_registry_endpoint_returns_seeded_records() {
+        let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+        let pool = PgPool::connect(&database_url).await.unwrap();
+        let response = sources(State(Arc::new(AppState {
+            database: Some(pool),
+        })))
+        .await
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let items = payload["items"].as_array().unwrap();
+
+        assert_eq!(items.len(), 4);
+        assert_eq!(items[0]["id"], "chicago-crime-data");
+        assert_eq!(items[0]["dataset_id"], "ijzp-q8t2");
+        assert_eq!(items[0]["authority_level"], "official");
+        assert_eq!(
+            items[0]["source_url"],
+            "https://data.cityofchicago.org/resource/ijzp-q8t2.json"
+        );
+        assert_eq!(items[1]["id"], "chicago-iucr-catalog");
+    }
+
+    #[tokio::test]
+    async fn source_registry_endpoint_reports_unconfigured_database() {
+        let response = sources(State(Arc::new(AppState { database: None })))
+            .await
+            .into_response();
+
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["error"], "database_unavailable");
+    }
 
     #[test]
     fn page_reports_next_offset_when_an_extra_row_exists() {

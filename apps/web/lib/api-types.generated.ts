@@ -72,6 +72,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List source registry entries
+         * @description Returns source metadata from the configured PostgreSQL source registry in stable identifier order.
+         */
+        get: operations["listSources"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/classifications": {
         parameters: {
             query?: never;
@@ -170,6 +190,19 @@ export interface components {
             name: string;
             authority: string;
             namespace_note: string;
+        };
+        Source: {
+            id: string;
+            title: string;
+            publisher: string;
+            /** Format: uri */
+            source_url: string;
+            dataset_id: string | null;
+            authority_level: string;
+            notes: string;
+        };
+        SourceList: {
+            items: components["schemas"]["Source"][];
         };
         Classification: {
             id: string;
@@ -300,6 +333,44 @@ export interface operations {
                     "application/json": {
                         items: components["schemas"]["System"][];
                     };
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listSources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Source registry entries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceList"];
                 };
             };
             /** @description Database query failed. */

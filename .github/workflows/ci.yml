@@ -82,7 +82,12 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install PostgreSQL client
         run: sudo apt-get update && sudo apt-get install --yes postgresql-client
+      - uses: dtolnay/rust-toolchain@stable
       - name: Apply and verify migrations twice
         env:
           DATABASE_URL: postgres://crime_taxonomy:ci_password@localhost:5432/crime_taxonomy
         run: sh database/verify-migrations.sh
+      - name: Verify source registry API
+        env:
+          DATABASE_URL: postgres://crime_taxonomy:ci_password@localhost:5432/crime_taxonomy
+        run: cargo test -p taxonomy-api -- --ignored source_registry_endpoint_returns_seeded_records
