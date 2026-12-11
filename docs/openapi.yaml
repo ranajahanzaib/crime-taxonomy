@@ -3,9 +3,10 @@ info:
   title: Crime Taxonomy API
   version: 0.1.0
   description: >-
-    Current Axum API surface for health, metadata, systems, classification
-    lookup/search, and graph statistics. Classification namespaces remain
-    distinct; observed associations do not imply semantic equivalence.
+    Current Axum API surface for health, metadata, systems, sources,
+    classification lookup/search, and graph statistics. Classification
+    namespaces remain distinct; observed associations do not imply semantic
+    equivalence.
 servers:
   - url: http://localhost:8080
 paths:
@@ -65,6 +66,32 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/System'
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/sources:
+    get:
+      operationId: listSources
+      summary: List source registry entries
+      description: >-
+        Returns source metadata from the configured PostgreSQL source registry
+        in stable identifier order.
+      responses:
+        '200':
+          description: Source registry entries.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SourceList'
         '503':
           description: Database is not configured or unavailable.
           content:
@@ -240,6 +267,24 @@ components:
         name: { type: string }
         authority: { type: string }
         namespace_note: { type: string }
+    Source:
+      type: object
+      required: [id, title, publisher, source_url, dataset_id, authority_level, notes]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        publisher: { type: string }
+        source_url: { type: string, format: uri }
+        dataset_id: { type: [string, 'null'] }
+        authority_level: { type: string }
+        notes: { type: string }
+    SourceList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Source' }
     Classification:
       type: object
       required: [id, system_id, release_id, code, label, description, active, attributes]
