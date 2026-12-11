@@ -91,4 +91,4 @@ jobs:
       - name: Verify database-backed API routes
         env:
           DATABASE_URL: postgres://crime_taxonomy:ci_password@localhost:5432/crime_taxonomy
-        run: cargo test -p taxonomy-api -- --ignored
+        run: cargo test -p taxonomy-api -- --ignored --test-threads=1
