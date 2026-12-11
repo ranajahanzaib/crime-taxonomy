@@ -66,6 +66,23 @@ struct ReleaseList {
     items: Vec<TaxonomyRelease>,
 }
 
+#[derive(Serialize)]
+struct SourceSnapshot {
+    id: i64,
+    source_id: String,
+    release_id: String,
+    source_url: String,
+    sha256: String,
+    byte_count: i64,
+    retrieved_at: String,
+}
+
+#[derive(Serialize)]
+struct SourceSnapshotList {
+    source_id: String,
+    items: Vec<SourceSnapshot>,
+}
+
 #[derive(Deserialize)]
 struct ClassificationQuery {
     system_id: Option<String>,
@@ -281,6 +298,74 @@ async fn system_releases(
         .into_response()
 }
 
+async fn source_snapshots(
+    State(state): State<Arc<AppState>>,
+    Path(source_id): Path<String>,
+) -> impl IntoResponse {
+    let Some(pool) = &state.database else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"database_unavailable"})),
+        )
+            .into_response();
+    };
+
+    let rows = match sqlx::query(
+        "SELECT s.id AS source_id, ss.id AS snapshot_id, ss.release_id, ss.source_url, \
+         ss.sha256, ss.byte_count, \
+         to_char(ss.retrieved_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS retrieved_at \
+         FROM sources s \
+         LEFT JOIN source_snapshots ss ON ss.source_id = s.id \
+         WHERE s.id = $1 \
+         ORDER BY ss.retrieved_at DESC NULLS LAST, ss.id DESC",
+    )
+    .bind(&source_id)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+
+    let Some(first_row) = rows.first() else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error":"source_not_found"})),
+        )
+            .into_response();
+    };
+
+    let items = rows
+        .iter()
+        .filter_map(|row| {
+            Some(SourceSnapshot {
+                id: row.get::<Option<i64>, _>("snapshot_id")?,
+                source_id: row.get("source_id"),
+                release_id: row.get("release_id"),
+                source_url: row.get("source_url"),
+                sha256: row.get("sha256"),
+                byte_count: row.get("byte_count"),
+                retrieved_at: row.get("retrieved_at"),
+            })
+        })
+        .collect();
+
+    (
+        StatusCode::OK,
+        Json(SourceSnapshotList {
+            source_id: first_row.get("source_id"),
+            items,
+        }),
+    )
+        .into_response()
+}
+
 async fn classifications(
     State(state): State<Arc<AppState>>,
     Query(params): Query<ClassificationQuery>,
@@ -421,6 +506,7 @@ async fn main() {
         .route("/api/v1/systems", get(systems))
         .route("/api/v1/systems/{id}/releases", get(system_releases))
         .route("/api/v1/sources", get(sources))
+        .route("/api/v1/sources/{id}/snapshots", get(source_snapshots))
         .route("/api/v1/classifications", get(classifications))
         .route("/api/v1/classifications/{id}", get(classification))
         .route("/api/v1/search", get(classifications))
@@ -442,7 +528,7 @@ async fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppState, page, sources, system_releases};
+    use super::{AppState, page, source_snapshots, sources, system_releases};
     use axum::{body::to_bytes, extract::State, http::StatusCode, response::IntoResponse};
     use petgraph::{algo::is_cyclic_directed, graph::DiGraph};
     use sqlx::PgPool;
@@ -582,6 +668,125 @@ mod tests {
             .unwrap();
         sqlx::query("DELETE FROM classification_systems WHERE id = $1")
             .bind(&system_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn source_snapshots_endpoint_reports_unconfigured_database() {
+        let response = source_snapshots(
+            State(Arc::new(AppState { database: None })),
+            axum::extract::Path("chicago-iucr-catalog".to_string()),
+        )
+        .await
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["error"], "database_unavailable");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the migrated PostgreSQL service"]
+    async fn source_snapshots_endpoint_returns_persisted_and_empty_results() {
+        let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+        let pool = PgPool::connect(&database_url).await.unwrap();
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+            .to_string();
+        let source_id = format!("api-test-source-{unique}");
+        let release_id = format!("api-test-release-{unique}");
+
+        sqlx::query(
+            "INSERT INTO sources (id, title, publisher, source_url, authority_level) \
+             VALUES ($1, 'API snapshot fixture', 'Test publisher', \
+                     'https://example.invalid/source', 'test')",
+        )
+        .bind(&source_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let state = State(Arc::new(AppState {
+            database: Some(pool.clone()),
+        }));
+        let empty = source_snapshots(state.clone(), axum::extract::Path(source_id.clone()))
+            .await
+            .into_response();
+        assert_eq!(empty.status(), StatusCode::OK);
+        let body = to_bytes(empty.into_body(), 1024).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["source_id"], source_id);
+        assert_eq!(payload["items"], serde_json::json!([]));
+
+        sqlx::query(
+            "INSERT INTO taxonomy_releases \
+             (id, system_id, label, source_url, retrieved_at) \
+             VALUES ($1, 'chicago-iucr', $2, 'https://example.invalid/release', now())",
+        )
+        .bind(&release_id)
+        .bind(format!("API snapshot fixture {unique}"))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let checksum = "a".repeat(64);
+        let snapshot_id: i64 = sqlx::query_scalar(
+            "INSERT INTO source_snapshots \
+             (source_id, release_id, source_url, file_path, sha256, byte_count, retrieved_at) \
+             VALUES ($1, $2, 'https://example.invalid/snapshot', 'test/source.json', $3, 123, now()) \
+             RETURNING id",
+        )
+        .bind(&source_id)
+        .bind(&release_id)
+        .bind(&checksum)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+        let populated = source_snapshots(state, axum::extract::Path(source_id.clone()))
+            .await
+            .into_response();
+        assert_eq!(populated.status(), StatusCode::OK);
+        let body = to_bytes(populated.into_body(), 1024).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"].as_array().unwrap().len(), 1);
+        assert_eq!(payload["items"][0]["id"], snapshot_id);
+        assert_eq!(payload["items"][0]["release_id"], release_id);
+        assert_eq!(payload["items"][0]["sha256"], checksum);
+        assert_eq!(payload["items"][0]["byte_count"], 123);
+        assert!(
+            payload["items"][0]["retrieved_at"]
+                .as_str()
+                .unwrap()
+                .ends_with('Z')
+        );
+
+        let missing = source_snapshots(
+            State(Arc::new(AppState {
+                database: Some(pool.clone()),
+            })),
+            axum::extract::Path(format!("missing-{unique}")),
+        )
+        .await
+        .into_response();
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+
+        sqlx::query("DELETE FROM source_snapshots WHERE id = $1")
+            .bind(snapshot_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM taxonomy_releases WHERE id = $1")
+            .bind(&release_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM sources WHERE id = $1")
+            .bind(&source_id)
             .execute(&pool)
             .await
             .unwrap();
