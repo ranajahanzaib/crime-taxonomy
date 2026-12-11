@@ -98,6 +98,7 @@ export default function Atlas() {
     px: number;
     py: number;
   } | null>(null);
+  const pinchDistanceRef = useRef<number | null>(null);
   const [leftOpen, setLeftOpen] = useState(false);
   const [rightOpen, setRightOpen] = useState(false);
   const [tableOpen, setTableOpen] = useState(false);
@@ -621,6 +622,40 @@ export default function Atlas() {
         y: drag.py + e.clientY - drag.y,
       });
   };
+  const canvasTouchStart = (event: React.TouchEvent<SVGSVGElement>) => {
+    if (event.touches.length === 2) {
+      const first = event.touches.item(0)!;
+      const second = event.touches.item(1)!;
+      pinchDistanceRef.current = Math.hypot(
+        second.clientX - first.clientX,
+        second.clientY - first.clientY,
+      );
+      setDrag(null);
+    }
+  };
+  const canvasTouchMove = (event: React.TouchEvent<SVGSVGElement>) => {
+    if (event.touches.length !== 2) {
+      pinchDistanceRef.current = null;
+      return;
+    }
+
+    const first = event.touches.item(0)!;
+    const second = event.touches.item(1)!;
+    const distance = Math.hypot(
+      second.clientX - first.clientX,
+      second.clientY - first.clientY,
+    );
+    const previousDistance = pinchDistanceRef.current;
+    if (previousDistance && previousDistance > 0) {
+      setZoom((current) =>
+        Math.min(2.4, Math.max(0.55, current * (distance / previousDistance))),
+      );
+    }
+    pinchDistanceRef.current = distance;
+  };
+  const canvasTouchEnd = (event: React.TouchEvent<SVGSVGElement>) => {
+    if (event.touches.length < 2) pinchDistanceRef.current = null;
+  };
   const openSelection = (node: Node) => {
     setSelected(node);
     setRightOpen(true);
@@ -871,6 +906,9 @@ export default function Atlas() {
             onMouseMove={canvasMouseMove}
             onMouseUp={() => setDrag(null)}
             onMouseLeave={() => setDrag(null)}
+            onTouchStart={canvasTouchStart}
+            onTouchMove={canvasTouchMove}
+            onTouchEnd={canvasTouchEnd}
             onWheel={(e) => {
               e.preventDefault();
               setZoom((z) =>
