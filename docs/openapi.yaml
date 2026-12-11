@@ -4,9 +4,9 @@ info:
   version: 0.1.0
   description: >-
     Current Axum API surface for health, metadata, systems, sources,
-    classification lookup/search, and graph statistics. Classification
-    namespaces remain distinct; observed associations do not imply semantic
-    equivalence.
+    classification lookup/search, persisted history and hierarchy, and graph
+    statistics. Classification namespaces remain distinct; observed
+    associations do not imply semantic equivalence.
 servers:
   - url: http://localhost:8080
 paths:
@@ -385,6 +385,69 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/classifications/{id}/hierarchy:
+    get:
+      operationId: getClassificationHierarchy
+      summary: Traverse a classification hierarchy within a release
+      description: >-
+        Traverses only persisted hierarchy relationships for the requested
+        release. Hierarchy edges do not imply cross-system equivalence.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: release_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: direction
+          in: query
+          description: Traversal direction from the requested classification.
+          schema: { type: string, enum: [ancestors, descendants], default: ancestors }
+        - name: max_depth
+          in: query
+          description: Clamped to 1 through 8; defaults to 4.
+          schema: { type: integer, minimum: 1, maximum: 8, default: 4 }
+        - name: limit
+          in: query
+          description: Clamped to 1 through 100; defaults to 50.
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: offset
+          in: query
+          description: Negative values are treated as zero.
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Paginated hierarchy traversal results; an empty hierarchy returns no items.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClassificationHierarchyPage'
+        '400':
+          description: Direction must be ancestors or descendants.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Classification was not found in the requested release.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/graph/statistics:
     get:
       operationId: getGraphStatistics
@@ -575,6 +638,39 @@ components:
         semantics:
           type: string
           const: Only recorded taxonomy change events are returned; an empty result does not prove that no historical change occurred.
+    HierarchyItem:
+      type: object
+      required: [classification_id, system_id, release_id, code, label, depth, relationship_type]
+      properties:
+        classification_id: { type: string }
+        system_id: { type: string }
+        release_id: { type: string }
+        code: { type: string }
+        label: { type: string }
+        depth: { type: integer, minimum: 1, maximum: 8 }
+        relationship_type:
+          type: string
+          enum: [belongs_to, broader_than, narrower_than]
+    ClassificationHierarchyPage:
+      type: object
+      required: [classification_id, release_id, direction, max_depth, items, limit, offset, has_more, next_offset, semantics]
+      properties:
+        classification_id: { type: string }
+        release_id: { type: string }
+        direction: { type: string, enum: [ancestors, descendants] }
+        max_depth: { type: integer, minimum: 1, maximum: 8 }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/HierarchyItem' }
+        limit: { type: integer }
+        offset: { type: integer }
+        has_more: { type: boolean }
+        next_offset:
+          type: [integer, 'null']
+          description: Offset to request for the next page, or null when this is the last page.
+        semantics:
+          type: string
+          const: Only persisted hierarchy relationships in the requested release are traversed; hierarchy does not imply cross-system equivalence.
     GraphStatistics:
       type: object
       required: [classifications, relationships, hierarchy_relationships, mapping_relationships, accepted_mappings, connected_components, hierarchy_cycles, orphan_classifications]
