@@ -104,6 +104,43 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/systems/{id}/releases:
+    get:
+      operationId: listSystemReleases
+      summary: List persisted releases for a classification system
+      description: >-
+        Returns releases in descending retrieval order. Known systems with no
+        stored releases return an empty items array.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Persisted releases for the requested system.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReleaseList'
+        '404':
+          description: Classification system was not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/classifications:
     get:
       operationId: listClassifications
@@ -285,6 +322,25 @@ components:
         items:
           type: array
           items: { $ref: '#/components/schemas/Source' }
+    ReleaseList:
+      type: object
+      required: [system_id, items]
+      properties:
+        system_id: { type: string }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/TaxonomyRelease' }
+    TaxonomyRelease:
+      type: object
+      required: [id, label, source_url, retrieved_at, source_published_at, effective_from, effective_to]
+      properties:
+        id: { type: string }
+        label: { type: string }
+        source_url: { type: string, format: uri }
+        retrieved_at: { type: string, format: date-time }
+        source_published_at: { type: [string, 'null'], format: date-time }
+        effective_from: { type: [string, 'null'], format: date }
+        effective_to: { type: [string, 'null'], format: date }
     Classification:
       type: object
       required: [id, system_id, release_id, code, label, description, active, attributes]

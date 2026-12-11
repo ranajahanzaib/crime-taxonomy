@@ -88,7 +88,7 @@ jobs:
         env:
           DATABASE_URL: postgres://crime_taxonomy:ci_password@localhost:5432/crime_taxonomy
         run: sh database/verify-migrations.sh
-      - name: Verify source registry API
+      - name: Verify database-backed API routes
         env:
           DATABASE_URL: postgres://crime_taxonomy:ci_password@localhost:5432/crime_taxonomy
-        run: cargo test -p taxonomy-api -- --ignored source_registry_endpoint_returns_seeded_records
+        run: cargo test -p taxonomy-api -- --ignored

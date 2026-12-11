@@ -49,6 +49,23 @@ struct SourceList {
     items: Vec<Source>,
 }
 
+#[derive(Serialize)]
+struct TaxonomyRelease {
+    id: String,
+    label: String,
+    source_url: String,
+    retrieved_at: String,
+    source_published_at: Option<String>,
+    effective_from: Option<String>,
+    effective_to: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ReleaseList {
+    system_id: String,
+    items: Vec<TaxonomyRelease>,
+}
+
 #[derive(Deserialize)]
 struct ClassificationQuery {
     system_id: Option<String>,
@@ -195,6 +212,75 @@ async fn sources(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     }
 }
 
+async fn system_releases(
+    State(state): State<Arc<AppState>>,
+    Path(system_id): Path<String>,
+) -> impl IntoResponse {
+    let Some(pool) = &state.database else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"database_unavailable"})),
+        )
+            .into_response();
+    };
+
+    let rows = match sqlx::query(
+        "SELECT s.id AS system_id, r.id AS release_id, r.label, r.source_url, \
+         to_char(r.retrieved_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS retrieved_at, \
+         to_char(r.source_published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS source_published_at, \
+         r.effective_from::text AS effective_from, r.effective_to::text AS effective_to \
+         FROM classification_systems s \
+         LEFT JOIN taxonomy_releases r ON r.system_id = s.id \
+         WHERE s.id = $1 \
+         ORDER BY r.retrieved_at DESC NULLS LAST, r.id",
+    )
+    .bind(&system_id)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+
+    let Some(first_row) = rows.first() else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error":"classification_system_not_found"})),
+        )
+            .into_response();
+    };
+
+    let items = rows
+        .iter()
+        .filter_map(|row| {
+            Some(TaxonomyRelease {
+                id: row.get::<Option<String>, _>("release_id")?,
+                label: row.get("label"),
+                source_url: row.get("source_url"),
+                retrieved_at: row.get("retrieved_at"),
+                source_published_at: row.get("source_published_at"),
+                effective_from: row.get("effective_from"),
+                effective_to: row.get("effective_to"),
+            })
+        })
+        .collect();
+
+    (
+        StatusCode::OK,
+        Json(ReleaseList {
+            system_id: first_row.get("system_id"),
+            items,
+        }),
+    )
+        .into_response()
+}
+
 async fn classifications(
     State(state): State<Arc<AppState>>,
     Query(params): Query<ClassificationQuery>,
@@ -333,6 +419,7 @@ async fn main() {
         .route("/api/v1/ready", get(ready))
         .route("/api/v1/metadata", get(metadata))
         .route("/api/v1/systems", get(systems))
+        .route("/api/v1/systems/{id}/releases", get(system_releases))
         .route("/api/v1/sources", get(sources))
         .route("/api/v1/classifications", get(classifications))
         .route("/api/v1/classifications/{id}", get(classification))
@@ -355,7 +442,7 @@ async fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppState, page, sources};
+    use super::{AppState, page, sources, system_releases};
     use axum::{body::to_bytes, extract::State, http::StatusCode, response::IntoResponse};
     use petgraph::{algo::is_cyclic_directed, graph::DiGraph};
     use sqlx::PgPool;
@@ -398,6 +485,106 @@ mod tests {
         let body = to_bytes(response.into_body(), 1024).await.unwrap();
         let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(payload["error"], "database_unavailable");
+    }
+
+    #[tokio::test]
+    async fn system_releases_endpoint_reports_unconfigured_database() {
+        let response = system_releases(
+            State(Arc::new(AppState { database: None })),
+            axum::extract::Path("chicago-iucr".to_string()),
+        )
+        .await
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["error"], "database_unavailable");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the migrated PostgreSQL service"]
+    async fn system_releases_endpoint_returns_persisted_and_empty_results() {
+        let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+        let pool = PgPool::connect(&database_url).await.unwrap();
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+            .to_string();
+        let system_id = format!("api-test-system-{unique}");
+        let release_id = format!("api-test-release-{unique}");
+
+        sqlx::query(
+            "INSERT INTO classification_systems (id, name, authority, namespace_note) \
+             VALUES ($1, 'API release fixture', 'Test authority', 'Test namespace')",
+        )
+        .bind(&system_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let state = State(Arc::new(AppState {
+            database: Some(pool.clone()),
+        }));
+        let empty = system_releases(state.clone(), axum::extract::Path(system_id.clone()))
+            .await
+            .into_response();
+        assert_eq!(empty.status(), StatusCode::OK);
+        let body = to_bytes(empty.into_body(), 1024).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["system_id"], system_id);
+        assert_eq!(payload["items"], serde_json::json!([]));
+
+        sqlx::query(
+            "INSERT INTO taxonomy_releases \
+             (id, system_id, label, source_url, retrieved_at, source_published_at, effective_from, effective_to) \
+             VALUES ($1, $2, 'API release fixture', 'https://example.invalid/release', \
+                     now(), now(), DATE '2025-01-01', DATE '2025-12-31')",
+        )
+        .bind(&release_id)
+        .bind(&system_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let populated = system_releases(state, axum::extract::Path(system_id.clone()))
+            .await
+            .into_response();
+        assert_eq!(populated.status(), StatusCode::OK);
+        let body = to_bytes(populated.into_body(), 1024).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"].as_array().unwrap().len(), 1);
+        assert_eq!(payload["items"][0]["id"], release_id);
+        assert_eq!(payload["items"][0]["label"], "API release fixture");
+        assert!(
+            payload["items"][0]["retrieved_at"]
+                .as_str()
+                .unwrap()
+                .ends_with('Z')
+        );
+        assert_eq!(payload["items"][0]["effective_from"], "2025-01-01");
+
+        let missing = system_releases(
+            State(Arc::new(AppState {
+                database: Some(pool.clone()),
+            })),
+            axum::extract::Path(format!("missing-{unique}")),
+        )
+        .await
+        .into_response();
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+
+        sqlx::query("DELETE FROM taxonomy_releases WHERE id = $1")
+            .bind(&release_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM classification_systems WHERE id = $1")
+            .bind(&system_id)
+            .execute(&pool)
+            .await
+            .unwrap();
     }
 
     #[test]
