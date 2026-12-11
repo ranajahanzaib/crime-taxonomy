@@ -60,6 +60,48 @@ test("atlas mobile panels respect the reduced-motion preference", async ({
   }
 });
 
+test("touch users can open, use, and close atlas controls", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  try {
+    const page = await context.newPage();
+    await page.goto("/");
+
+    const openButton = page.getByRole("button", {
+      name: "Open graph controls",
+    });
+    await expect(openButton).toHaveAttribute("aria-expanded", "false");
+    await expect(openButton).toHaveAttribute("aria-controls", "atlas-controls");
+    await openButton.tap();
+
+    const closeButton = page.getByRole("button", {
+      name: "Close graph controls",
+    });
+    await expect(closeButton).toHaveAttribute("aria-expanded", "true");
+    const controls = page.locator("#atlas-controls");
+    await expect(controls).toHaveClass(/open/);
+
+    await controls.getByRole("button", { name: "Taxonomy tree" }).tap();
+    await expect(controls.locator(".control-title .tiny").first()).toHaveText(
+      "Taxonomy tree",
+    );
+
+    await closeButton.tap();
+    const reopenedButton = page.getByRole("button", {
+      name: "Open graph controls",
+    });
+    await expect(reopenedButton).toHaveAttribute("aria-expanded", "false");
+    await expect(controls).not.toHaveClass(/open/);
+  } finally {
+    await context.close();
+  }
+});
+
 test("atlas table selection works with Enter and Space", async ({ page }) => {
   await page.goto("/");
   await page
