@@ -92,6 +92,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sources/{id}/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List stored snapshots for a source
+         * @description Returns snapshots in descending retrieval order. Known sources with no stored snapshots return an empty items array.
+         */
+        get: operations["listSourceSnapshots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/systems/{id}/releases": {
         parameters: {
             query?: never;
@@ -223,6 +243,23 @@ export interface components {
         };
         SourceList: {
             items: components["schemas"]["Source"][];
+        };
+        SourceSnapshotList: {
+            source_id: string;
+            items: components["schemas"]["SourceSnapshot"][];
+        };
+        SourceSnapshot: {
+            /** Format: int64 */
+            id: number;
+            source_id: string;
+            release_id: string;
+            /** Format: uri */
+            source_url: string;
+            sha256: string;
+            /** Format: int64 */
+            byte_count: number;
+            /** Format: date-time */
+            retrieved_at: string;
         };
         ReleaseList: {
             system_id: string;
@@ -409,6 +446,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SourceList"];
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listSourceSnapshots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Persisted snapshots for the requested source. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceSnapshotList"];
+                };
+            };
+            /** @description Source was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description Database query failed. */

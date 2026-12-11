@@ -104,6 +104,43 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/sources/{id}/snapshots:
+    get:
+      operationId: listSourceSnapshots
+      summary: List stored snapshots for a source
+      description: >-
+        Returns snapshots in descending retrieval order. Known sources with no
+        stored snapshots return an empty items array.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Persisted snapshots for the requested source.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SourceSnapshotList'
+        '404':
+          description: Source was not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/systems/{id}/releases:
     get:
       operationId: listSystemReleases
@@ -322,6 +359,25 @@ components:
         items:
           type: array
           items: { $ref: '#/components/schemas/Source' }
+    SourceSnapshotList:
+      type: object
+      required: [source_id, items]
+      properties:
+        source_id: { type: string }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/SourceSnapshot' }
+    SourceSnapshot:
+      type: object
+      required: [id, source_id, release_id, source_url, sha256, byte_count, retrieved_at]
+      properties:
+        id: { type: integer, format: int64 }
+        source_id: { type: string }
+        release_id: { type: string }
+        source_url: { type: string, format: uri }
+        sha256: { type: string, pattern: '^[a-fA-F0-9]{64}$' }
+        byte_count: { type: integer, format: int64, minimum: 0 }
+        retrieved_at: { type: string, format: date-time }
     ReleaseList:
       type: object
       required: [system_id, items]
