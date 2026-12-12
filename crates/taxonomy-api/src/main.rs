@@ -6,10 +6,18 @@ use axum::{
     response::IntoResponse,
     routing::get,
 };
+use petgraph::{
+    algo::{connected_components, kosaraju_scc},
+    graph::{DiGraph, NodeIndex, UnGraph},
+};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Row};
-use std::{env, net::SocketAddr, sync::Arc};
-use taxonomy_core::TaxonomyGraph;
+use std::{
+    collections::{HashMap, HashSet},
+    env,
+    net::SocketAddr,
+    sync::Arc,
+};
 use tower_http::{compression::CompressionLayer, cors::CorsLayer, trace::TraceLayer};
 
 #[derive(Clone)]
@@ -160,6 +168,24 @@ struct ClassificationMappingReviewPage {
     has_more: bool,
     next_offset: Option<i64>,
     semantics: &'static str,
+}
+
+#[derive(Serialize)]
+struct PersistedGraphStatistics {
+    classifications: usize,
+    relationships: usize,
+    hierarchy_relationships: usize,
+    mapping_relationships: usize,
+    accepted_mappings: usize,
+    connected_components: usize,
+    hierarchy_cycles: usize,
+    orphan_classifications: usize,
+}
+
+#[derive(Serialize)]
+struct GraphStatisticsResponse {
+    engine: &'static str,
+    statistics: PersistedGraphStatistics,
 }
 
 #[derive(Deserialize)]
@@ -1267,9 +1293,177 @@ async fn classification_mapping_reviews(
         .into_response()
 }
 
-async fn graph_health() -> Json<serde_json::Value> {
-    let graph = TaxonomyGraph::default();
-    Json(serde_json::json!({ "engine": "taxonomy-core", "statistics": graph.statistics() }))
+fn hierarchy_node(
+    graph: &mut DiGraph<String, ()>,
+    nodes: &mut HashMap<String, NodeIndex>,
+    release_id: &str,
+    concept_id: &str,
+) -> NodeIndex {
+    let key = format!("{release_id}\0{concept_id}");
+    if let Some(node) = nodes.get(&key) {
+        *node
+    } else {
+        let node = graph.add_node(key.clone());
+        nodes.insert(key, node);
+        node
+    }
+}
+
+async fn graph_health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let Some(pool) = &state.database else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"database_unavailable"})),
+        )
+            .into_response();
+    };
+
+    let concept_rows = match sqlx::query("SELECT id FROM classification_concepts ORDER BY id")
+        .fetch_all(pool)
+        .await
+    {
+        Ok(rows) => rows,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+    let relationship_rows = match sqlx::query(
+        "SELECT release_id, source_concept_id, target_concept_id, relationship_type \
+         FROM classification_relationships",
+    )
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+    let mapping_rows = match sqlx::query(
+        "SELECT source_concept_id, target_concept_id, lifecycle FROM crosswalk_mappings",
+    )
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+
+    let mut undirected = UnGraph::<String, ()>::new_undirected();
+    let mut hierarchy = DiGraph::<String, ()>::new();
+    let mut nodes = HashMap::with_capacity(concept_rows.len());
+    let mut hierarchy_release_nodes = HashMap::new();
+    for row in &concept_rows {
+        let id: String = row.get("id");
+        let node = undirected.add_node(id.clone());
+        nodes.insert(id, node);
+    }
+
+    let mut hierarchy_nodes = HashSet::new();
+    let mut hierarchy_relationships = 0;
+    for row in &relationship_rows {
+        let source: String = row.get("source_concept_id");
+        let target: String = row.get("target_concept_id");
+        let release_id: String = row.get("release_id");
+        let relationship_type: String = row.get("relationship_type");
+        let (Some(source_node), Some(target_node)) = (nodes.get(&source), nodes.get(&target))
+        else {
+            continue;
+        };
+        undirected.add_edge(*source_node, *target_node, ());
+        match relationship_type.as_str() {
+            "belongs_to" | "narrower_than" => {
+                hierarchy_relationships += 1;
+                hierarchy_nodes.insert(source.clone());
+                hierarchy_nodes.insert(target.clone());
+                let child_node = hierarchy_node(
+                    &mut hierarchy,
+                    &mut hierarchy_release_nodes,
+                    &release_id,
+                    &source,
+                );
+                let parent_node = hierarchy_node(
+                    &mut hierarchy,
+                    &mut hierarchy_release_nodes,
+                    &release_id,
+                    &target,
+                );
+                hierarchy.add_edge(child_node, parent_node, ());
+            }
+            "broader_than" => {
+                hierarchy_relationships += 1;
+                hierarchy_nodes.insert(source.clone());
+                hierarchy_nodes.insert(target.clone());
+                let child_node = hierarchy_node(
+                    &mut hierarchy,
+                    &mut hierarchy_release_nodes,
+                    &release_id,
+                    &target,
+                );
+                let parent_node = hierarchy_node(
+                    &mut hierarchy,
+                    &mut hierarchy_release_nodes,
+                    &release_id,
+                    &source,
+                );
+                hierarchy.add_edge(child_node, parent_node, ());
+            }
+            _ => {}
+        }
+    }
+
+    let accepted_mappings = mapping_rows
+        .iter()
+        .filter(|row| row.get::<String, _>("lifecycle") == "accepted")
+        .count();
+    for row in &mapping_rows {
+        let source: String = row.get("source_concept_id");
+        let target: String = row.get("target_concept_id");
+        if let (Some(source_node), Some(target_node)) = (nodes.get(&source), nodes.get(&target)) {
+            undirected.add_edge(*source_node, *target_node, ());
+        }
+    }
+
+    let hierarchy_cycles = kosaraju_scc(&hierarchy)
+        .iter()
+        .filter(|component| component.len() > 1)
+        .count();
+    let statistics = PersistedGraphStatistics {
+        classifications: concept_rows.len(),
+        relationships: relationship_rows.len() + mapping_rows.len(),
+        hierarchy_relationships,
+        mapping_relationships: mapping_rows.len(),
+        accepted_mappings,
+        connected_components: connected_components(&undirected),
+        hierarchy_cycles,
+        orphan_classifications: concept_rows
+            .iter()
+            .filter(|row| !hierarchy_nodes.contains(row.get::<String, _>("id").as_str()))
+            .count(),
+    };
+
+    (
+        StatusCode::OK,
+        Json(GraphStatisticsResponse {
+            engine: "taxonomy-core",
+            statistics,
+        }),
+    )
+        .into_response()
 }
 
 async fn openapi() -> impl IntoResponse {
@@ -1355,8 +1549,8 @@ mod tests {
     use super::{
         AppState, HierarchyQuery, ObservationQuery, classification_evidence,
         classification_hierarchy, classification_history, classification_mapping_reviews,
-        classification_mappings, classification_observations, page, source_snapshots, sources,
-        system_releases,
+        classification_mappings, classification_observations, graph_health, page, source_snapshots,
+        sources, system_releases,
     };
     use axum::{body::to_bytes, extract::State, http::StatusCode, response::IntoResponse};
     use petgraph::{algo::is_cyclic_directed, graph::DiGraph};
@@ -1821,6 +2015,166 @@ mod tests {
         let body = to_bytes(response.into_body(), 1024).await.unwrap();
         let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(payload["error"], "database_unavailable");
+    }
+
+    #[tokio::test]
+    async fn graph_statistics_endpoint_reports_unconfigured_database() {
+        let response = graph_health(State(Arc::new(AppState { database: None })))
+            .await
+            .into_response();
+
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["error"], "database_unavailable");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the migrated PostgreSQL service"]
+    async fn graph_statistics_endpoint_reflects_persisted_concepts_and_edges() {
+        let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+        let pool = PgPool::connect(&database_url).await.unwrap();
+        let state = State(Arc::new(AppState {
+            database: Some(pool.clone()),
+        }));
+        let before = graph_health(state.clone()).await.into_response();
+        assert_eq!(before.status(), StatusCode::OK);
+        let body = to_bytes(before.into_body(), 4096).await.unwrap();
+        let before: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        for field in [
+            "classifications",
+            "relationships",
+            "hierarchy_relationships",
+            "mapping_relationships",
+            "accepted_mappings",
+            "connected_components",
+            "hierarchy_cycles",
+            "orphan_classifications",
+        ] {
+            assert_eq!(
+                before["statistics"][field], 0,
+                "expected empty graph: {field}"
+            );
+        }
+
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+            .to_string();
+        let release_id = format!("api-test-graph-release-{unique}");
+        let iucr_id = format!("api-test-graph-iucr-{unique}");
+        let chicago_fbi_id = format!("api-test-graph-fbi-{unique}");
+        let second_iucr_id = format!("api-test-graph-iucr-child-{unique}");
+
+        sqlx::query(
+            "INSERT INTO taxonomy_releases (id, system_id, label, source_url, retrieved_at) \
+             VALUES ($1, 'chicago-iucr', $2, 'https://example.invalid/release', now())",
+        )
+        .bind(&release_id)
+        .bind(format!("API graph release {unique}"))
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (id, system_id, code) in [
+            (&iucr_id, "chicago-iucr", "IUCR"),
+            (&chicago_fbi_id, "chicago-fbi-field", "FBI"),
+            (&second_iucr_id, "chicago-iucr", "CHILD"),
+        ] {
+            sqlx::query(
+                "INSERT INTO classification_concepts (id, system_id, external_code) \
+                 VALUES ($1, $2, $3)",
+            )
+            .bind(id)
+            .bind(system_id)
+            .bind(format!("{code}{unique}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        sqlx::query(
+            "INSERT INTO classification_relationships \
+             (release_id, source_concept_id, target_concept_id, relationship_type) \
+             VALUES ($1, $2, $3, 'belongs_to'), ($1, $3, $2, 'belongs_to')",
+        )
+        .bind(&release_id)
+        .bind(&iucr_id)
+        .bind(&second_iucr_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO crosswalk_mappings \
+             (source_concept_id, target_concept_id, relationship_type, lifecycle) \
+             VALUES ($1, $2, 'related_match', 'accepted')",
+        )
+        .bind(&iucr_id)
+        .bind(&chicago_fbi_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO mapping_evidence (mapping_id, evidence_type, evidence, retrieved_at) \
+             SELECT id, 'official_definition', '{\"fixture\":true}'::jsonb, now() \
+             FROM crosswalk_mappings WHERE source_concept_id = $1 AND target_concept_id = $2",
+        )
+        .bind(&iucr_id)
+        .bind(&chicago_fbi_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let after = graph_health(state).await.into_response();
+        assert_eq!(after.status(), StatusCode::OK);
+        let body = to_bytes(after.into_body(), 4096).await.unwrap();
+        let after: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let before = &before["statistics"];
+        let after = &after["statistics"];
+        for (field, increment) in [
+            ("classifications", 3),
+            ("relationships", 3),
+            ("hierarchy_relationships", 2),
+            ("mapping_relationships", 1),
+            ("accepted_mappings", 1),
+            ("connected_components", 1),
+            ("hierarchy_cycles", 1),
+            ("orphan_classifications", 1),
+        ] {
+            assert_eq!(
+                after[field].as_u64().unwrap(),
+                before[field].as_u64().unwrap() + increment,
+                "unexpected graph statistic: {field}"
+            );
+        }
+
+        sqlx::query(
+            "DELETE FROM crosswalk_mappings \
+             WHERE source_concept_id = $1 OR target_concept_id = $1 \
+                OR source_concept_id = $2 OR target_concept_id = $2",
+        )
+        .bind(&iucr_id)
+        .bind(&chicago_fbi_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("DELETE FROM classification_relationships WHERE release_id = $1")
+            .bind(&release_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM classification_concepts WHERE id IN ($1, $2, $3)")
+            .bind(&iucr_id)
+            .bind(&chicago_fbi_id)
+            .bind(&second_iucr_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM taxonomy_releases WHERE id = $1")
+            .bind(&release_id)
+            .execute(&pool)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

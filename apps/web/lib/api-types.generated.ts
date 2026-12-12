@@ -314,8 +314,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Return taxonomy graph engine statistics
-         * @description The current service constructs an empty graph for this response.
+         * Return statistics calculated from persisted taxonomy data
+         * @description Counts stored concepts and relationships. Connected components group concept identifiers using hierarchy, temporal, and mapping edges across releases. Hierarchy cycles count strongly connected groups separately within each release; orphan classifications have no hierarchy edge in any release.
          */
         get: operations["getGraphStatistics"];
         put?: never;
@@ -593,9 +593,17 @@ export interface components {
             hierarchy_relationships: number;
             mapping_relationships: number;
             accepted_mappings: number;
+            /** @description Concept components formed by hierarchy, temporal, and mapping edges across releases. */
             connected_components: number;
+            /** @description Strongly connected groups in directed hierarchy graphs, counted separately for each release. */
             hierarchy_cycles: number;
+            /** @description Concepts with no incident hierarchy relationship in any release. */
             orphan_classifications: number;
+        };
+        GraphStatisticsResponse: {
+            /** @constant */
+            engine: "taxonomy-core";
+            statistics: components["schemas"]["GraphStatistics"];
         };
         Error: {
             error: string;
@@ -1341,17 +1349,31 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Empty graph statistics. */
+            /** @description Statistics for the persisted taxonomy graph. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        /** @constant */
-                        engine: "taxonomy-core";
-                        statistics: components["schemas"]["GraphStatistics"];
-                    };
+                    "application/json": components["schemas"]["GraphStatisticsResponse"];
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };
