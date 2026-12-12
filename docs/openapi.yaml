@@ -5,7 +5,7 @@ info:
   description: >-
     Current Axum API surface for health, metadata, systems, sources,
     classification lookup/search, persisted history, hierarchy, mapping
-    evidence, crosswalk mappings, and graph statistics. Classification
+    evidence, crosswalk mappings, mapping reviews, and graph statistics. Classification
     namespaces remain distinct; observed associations do not imply semantic
     equivalence.
 servers:
@@ -541,6 +541,52 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/classifications/{id}/reviews:
+    get:
+      operationId: listClassificationMappingReviews
+      summary: List persisted mapping reviews for a classification
+      description: >-
+        Returns stored review decisions for mappings where the classification
+        is the source or target. Decisions and rationales are returned as
+        recorded without inferring a review outcome.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: Clamped to 1 through 100; defaults to 50.
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: offset
+          in: query
+          description: Negative values are treated as zero.
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Paginated stored review records; no reviews yields an empty items array.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClassificationMappingReviewPage'
+        '404':
+          description: Classification was not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/graph/statistics:
     get:
       operationId: getGraphStatistics
@@ -839,6 +885,42 @@ components:
         semantics:
           type: string
           const: Mappings are returned as stored with their direction, relationship type, and lifecycle; no missing mappings are inferred.
+    ClassificationMappingReviewItem:
+      type: object
+      required: [id, mapping_id, source_concept_id, source_system_id, target_concept_id, target_system_id, relationship_type, decision, reviewer, rationale, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        mapping_id: { type: integer, format: int64 }
+        source_concept_id: { type: string }
+        source_system_id: { type: string }
+        target_concept_id: { type: string }
+        target_system_id: { type: string }
+        relationship_type:
+          type: string
+          enum: [exact_match, close_match, related_match, observed_mapping, possible_mapping]
+        decision:
+          type: string
+          enum: [accepted, rejected, needs_review]
+        reviewer: { type: string }
+        rationale: { type: string }
+        created_at: { type: string, format: date-time }
+    ClassificationMappingReviewPage:
+      type: object
+      required: [classification_id, items, limit, offset, has_more, next_offset, semantics]
+      properties:
+        classification_id: { type: string }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ClassificationMappingReviewItem' }
+        limit: { type: integer }
+        offset: { type: integer }
+        has_more: { type: boolean }
+        next_offset:
+          type: [integer, 'null']
+          description: Offset to request for the next page, or null when this is the last page.
+        semantics:
+          type: string
+          const: Only persisted mapping review decisions are returned with their recorded rationale; no review outcome is inferred.
     GraphStatistics:
       type: object
       required: [classifications, relationships, hierarchy_relationships, mapping_relationships, accepted_mappings, connected_components, hierarchy_cycles, orphan_classifications]
