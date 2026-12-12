@@ -590,22 +590,32 @@ paths:
   /api/v1/graph/statistics:
     get:
       operationId: getGraphStatistics
-      summary: Return taxonomy graph engine statistics
-      description: The current service constructs an empty graph for this response.
+      summary: Return statistics calculated from persisted taxonomy data
+      description: >-
+        Counts stored concepts and relationships. Connected components group
+        concept identifiers using hierarchy, temporal, and mapping edges across
+        releases. Hierarchy cycles count strongly connected groups separately
+        within each release; orphan classifications have no hierarchy edge in
+        any release.
       responses:
         '200':
-          description: Empty graph statistics.
+          description: Statistics for the persisted taxonomy graph.
           content:
             application/json:
               schema:
-                type: object
-                required: [engine, statistics]
-                properties:
-                  engine:
-                    type: string
-                    const: taxonomy-core
-                  statistics:
-                    $ref: '#/components/schemas/GraphStatistics'
+                $ref: '#/components/schemas/GraphStatisticsResponse'
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 components:
   schemas:
     Health:
@@ -930,9 +940,22 @@ components:
         hierarchy_relationships: { type: integer }
         mapping_relationships: { type: integer }
         accepted_mappings: { type: integer }
-        connected_components: { type: integer }
-        hierarchy_cycles: { type: integer }
-        orphan_classifications: { type: integer }
+        connected_components:
+          type: integer
+          description: Concept components formed by hierarchy, temporal, and mapping edges across releases.
+        hierarchy_cycles:
+          type: integer
+          description: Strongly connected groups in directed hierarchy graphs, counted separately for each release.
+        orphan_classifications:
+          type: integer
+          description: Concepts with no incident hierarchy relationship in any release.
+    GraphStatisticsResponse:
+      type: object
+      required: [engine, statistics]
+      properties:
+        engine: { type: string, const: taxonomy-core }
+        statistics:
+          $ref: '#/components/schemas/GraphStatistics'
     Error:
       type: object
       required: [error]
