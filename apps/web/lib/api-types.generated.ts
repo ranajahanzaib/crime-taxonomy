@@ -286,6 +286,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/classifications/{id}/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List persisted mapping reviews for a classification
+         * @description Returns stored review decisions for mappings where the classification is the source or target. Decisions and rationales are returned as recorded without inferring a review outcome.
+         */
+        get: operations["listClassificationMappingReviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/graph/statistics": {
         parameters: {
             query?: never;
@@ -537,6 +557,35 @@ export interface components {
             next_offset: number | null;
             /** @constant */
             semantics: "Mappings are returned as stored with their direction, relationship type, and lifecycle; no missing mappings are inferred.";
+        };
+        ClassificationMappingReviewItem: {
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            mapping_id: number;
+            source_concept_id: string;
+            source_system_id: string;
+            target_concept_id: string;
+            target_system_id: string;
+            /** @enum {string} */
+            relationship_type: "exact_match" | "close_match" | "related_match" | "observed_mapping" | "possible_mapping";
+            /** @enum {string} */
+            decision: "accepted" | "rejected" | "needs_review";
+            reviewer: string;
+            rationale: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        ClassificationMappingReviewPage: {
+            classification_id: string;
+            items: components["schemas"]["ClassificationMappingReviewItem"][];
+            limit: number;
+            offset: number;
+            has_more: boolean;
+            /** @description Offset to request for the next page, or null when this is the last page. */
+            next_offset: number | null;
+            /** @constant */
+            semantics: "Only persisted mapping review decisions are returned with their recorded rationale; no review outcome is inferred.";
         };
         GraphStatistics: {
             classifications: number;
@@ -1198,6 +1247,60 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ClassificationMappingPage"];
+                };
+            };
+            /** @description Classification was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listClassificationMappingReviews: {
+        parameters: {
+            query?: {
+                /** @description Clamped to 1 through 100; defaults to 50. */
+                limit?: number;
+                /** @description Negative values are treated as zero. */
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated stored review records; no reviews yields an empty items array. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassificationMappingReviewPage"];
                 };
             };
             /** @description Classification was not found. */
