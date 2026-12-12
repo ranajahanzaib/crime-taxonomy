@@ -266,6 +266,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/classifications/{id}/mappings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List persisted crosswalk mappings for a classification
+         * @description Returns stored mappings where the classification is the source or target, preserving relationship direction, type, and lifecycle. Candidate and observed mappings do not imply verified equivalence.
+         */
+        get: operations["listClassificationMappings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/graph/statistics": {
         parameters: {
             query?: never;
@@ -490,6 +510,33 @@ export interface components {
             next_offset: number | null;
             /** @constant */
             semantics: "Only persisted evidence attached to mappings involving this classification is returned; evidence does not by itself establish equivalence.";
+        };
+        ClassificationMappingItem: {
+            /** Format: int64 */
+            id: number;
+            source_concept_id: string;
+            source_system_id: string;
+            source_code: string;
+            target_concept_id: string;
+            target_system_id: string;
+            target_code: string;
+            /** @enum {string} */
+            relationship_type: "exact_match" | "close_match" | "related_match" | "observed_mapping" | "possible_mapping";
+            /** @enum {string} */
+            lifecycle: "candidate" | "reviewed" | "accepted" | "rejected";
+            /** Format: date-time */
+            created_at: string;
+        };
+        ClassificationMappingPage: {
+            classification_id: string;
+            items: components["schemas"]["ClassificationMappingItem"][];
+            limit: number;
+            offset: number;
+            has_more: boolean;
+            /** @description Offset to request for the next page, or null when this is the last page. */
+            next_offset: number | null;
+            /** @constant */
+            semantics: "Mappings are returned as stored with their direction, relationship type, and lifecycle; no missing mappings are inferred.";
         };
         GraphStatistics: {
             classifications: number;
@@ -1097,6 +1144,60 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ClassificationEvidencePage"];
+                };
+            };
+            /** @description Classification was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listClassificationMappings: {
+        parameters: {
+            query?: {
+                /** @description Clamped to 1 through 100; defaults to 50. */
+                limit?: number;
+                /** @description Negative values are treated as zero. */
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated stored mappings; no mappings yields an empty items array. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassificationMappingPage"];
                 };
             };
             /** @description Classification was not found. */
