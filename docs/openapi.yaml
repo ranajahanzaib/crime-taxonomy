@@ -587,6 +587,45 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/graph:
+    get:
+      operationId: getGraphPage
+      summary: Return a bounded page of persisted classifications and their edges
+      description: >-
+        Nodes are versioned classifications selected by system and release. The
+        response includes hierarchy relationships and crosswalk mappings as
+        separate edge kinds. An edge is included only when both endpoints are
+        present in the returned page. This is a page of the persisted graph,
+        not a semantic inference or an unbounded traversal.
+      parameters:
+        - name: system_id
+          in: query
+          schema: { type: string }
+        - name: release_id
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Paginated graph nodes and edges.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GraphPage' }
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /api/v1/graph/statistics:
     get:
       operationId: getGraphStatistics
@@ -949,6 +988,44 @@ components:
         orphan_classifications:
           type: integer
           description: Concepts with no incident hierarchy relationship in any release.
+    GraphNode:
+      type: object
+      required: [id, system_id, release_id, code, label, description, active]
+      properties:
+        id: { type: string }
+        system_id: { type: string }
+        release_id: { type: string }
+        code: { type: string }
+        label: { type: string }
+        description: { type: [string, 'null'] }
+        active: { type: [boolean, 'null'] }
+    GraphEdge:
+      type: object
+      required: [source_id, target_id, relationship_type, kind, release_id, lifecycle]
+      properties:
+        source_id: { type: string }
+        target_id: { type: string }
+        relationship_type: { type: string }
+        kind: { type: string, enum: [hierarchy, mapping] }
+        release_id: { type: [string, 'null'] }
+        lifecycle: { type: [string, 'null'] }
+    GraphPage:
+      type: object
+      required: [nodes, edges, limit, offset, has_more, next_offset, semantics]
+      properties:
+        nodes:
+          type: array
+          items: { $ref: '#/components/schemas/GraphNode' }
+        edges:
+          type: array
+          items: { $ref: '#/components/schemas/GraphEdge' }
+        limit: { type: integer }
+        offset: { type: integer }
+        has_more: { type: boolean }
+        next_offset:
+          type: [integer, 'null']
+          description: Offset to request for the next page, or null when this is the last page.
+        semantics: { type: string }
     GraphStatisticsResponse:
       type: object
       required: [engine, statistics]
