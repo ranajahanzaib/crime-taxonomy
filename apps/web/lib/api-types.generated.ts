@@ -306,6 +306,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Return a bounded page of persisted classifications and their edges
+         * @description Nodes are versioned classifications selected by system and release. The response includes hierarchy relationships and crosswalk mappings as separate edge kinds. An edge is included only when both endpoints are present in the returned page. This is a page of the persisted graph, not a semantic inference or an unbounded traversal.
+         */
+        get: operations["getGraphPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/graph/statistics": {
         parameters: {
             query?: never;
@@ -599,6 +619,34 @@ export interface components {
             hierarchy_cycles: number;
             /** @description Concepts with no incident hierarchy relationship in any release. */
             orphan_classifications: number;
+        };
+        GraphNode: {
+            id: string;
+            system_id: string;
+            release_id: string;
+            code: string;
+            label: string;
+            description: string | null;
+            active: boolean | null;
+        };
+        GraphEdge: {
+            source_id: string;
+            target_id: string;
+            relationship_type: string;
+            /** @enum {string} */
+            kind: "hierarchy" | "mapping";
+            release_id: string | null;
+            lifecycle: string | null;
+        };
+        GraphPage: {
+            nodes: components["schemas"]["GraphNode"][];
+            edges: components["schemas"]["GraphEdge"][];
+            limit: number;
+            offset: number;
+            has_more: boolean;
+            /** @description Offset to request for the next page, or null when this is the last page. */
+            next_offset: number | null;
+            semantics: string;
         };
         GraphStatisticsResponse: {
             /** @constant */
@@ -1318,6 +1366,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getGraphPage: {
+        parameters: {
+            query?: {
+                system_id?: string;
+                release_id?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated graph nodes and edges. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphPage"];
                 };
             };
             /** @description Database query failed. */
