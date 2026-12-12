@@ -1206,7 +1206,7 @@ async fn classification_mapping_reviews(
     }
 
     let rows = match sqlx::query(
-        "SELECT review.id, mapping.id AS mapping_id, \
+        "SELECT review_entry.id, mapping.id AS mapping_id, \
                 mapping.source_concept_id, source.system_id AS source_system_id, \
                 mapping.target_concept_id, target.system_id AS target_system_id, \
                 mapping.relationship_type, review_entry.decision, review_entry.reviewer, review_entry.rationale, \
