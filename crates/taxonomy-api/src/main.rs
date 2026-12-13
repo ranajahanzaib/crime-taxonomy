@@ -156,6 +156,16 @@ struct CrosswalkEvidencePage {
 }
 
 #[derive(Serialize)]
+struct CrosswalkMappingPage {
+    items: Vec<ClassificationMappingItem>,
+    limit: i64,
+    offset: i64,
+    has_more: bool,
+    next_offset: Option<i64>,
+    semantics: &'static str,
+}
+
+#[derive(Serialize)]
 struct ClassificationMappingPage {
     classification_id: String,
     items: Vec<ClassificationMappingItem>,
@@ -290,6 +300,16 @@ struct ClassificationQuery {
 
 #[derive(Deserialize)]
 struct ObservationQuery {
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct CrosswalkMappingsQuery {
+    source_system_id: Option<String>,
+    target_system_id: Option<String>,
+    relationship_type: Option<String>,
+    lifecycle: Option<String>,
     limit: Option<i64>,
     offset: Option<i64>,
 }
@@ -1563,6 +1583,113 @@ fn coverage_metric(covered: i64, eligible: i64) -> CoverageMetric {
     }
 }
 
+async fn crosswalk_mappings(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<CrosswalkMappingsQuery>,
+) -> impl IntoResponse {
+    let Some(pool) = &state.database else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"database_unavailable"})),
+        )
+            .into_response();
+    };
+    const RELATIONSHIPS: [&str; 5] = [
+        "exact_match",
+        "close_match",
+        "related_match",
+        "observed_mapping",
+        "possible_mapping",
+    ];
+    const LIFECYCLES: [&str; 4] = ["candidate", "reviewed", "accepted", "rejected"];
+    if params
+        .relationship_type
+        .as_deref()
+        .is_some_and(|value| !RELATIONSHIPS.contains(&value))
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error":"invalid_relationship_type"})),
+        )
+            .into_response();
+    }
+    if params
+        .lifecycle
+        .as_deref()
+        .is_some_and(|value| !LIFECYCLES.contains(&value))
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error":"invalid_lifecycle"})),
+        )
+            .into_response();
+    }
+    let limit = params.limit.unwrap_or(50).clamp(1, 100);
+    let offset = params.offset.unwrap_or(0).max(0);
+    let rows = match sqlx::query(
+        "SELECT mapping.id, mapping.source_concept_id, source.system_id AS source_system_id, \
+                source.external_code AS source_code, mapping.target_concept_id, \
+                target.system_id AS target_system_id, target.external_code AS target_code, \
+                mapping.relationship_type, mapping.lifecycle, \
+                to_char(mapping.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at \
+         FROM crosswalk_mappings AS mapping \
+         JOIN classification_concepts AS source ON source.id = mapping.source_concept_id \
+         JOIN classification_concepts AS target ON target.id = mapping.target_concept_id \
+         WHERE ($1::text IS NULL OR source.system_id = $1) \
+           AND ($2::text IS NULL OR target.system_id = $2) \
+           AND ($3::text IS NULL OR mapping.relationship_type = $3) \
+           AND ($4::text IS NULL OR mapping.lifecycle = $4) \
+         ORDER BY mapping.created_at DESC, mapping.id DESC \
+         LIMIT $5 OFFSET $6",
+    )
+    .bind(&params.source_system_id)
+    .bind(&params.target_system_id)
+    .bind(&params.relationship_type)
+    .bind(&params.lifecycle)
+    .bind(limit + 1)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+    let items = rows
+        .iter()
+        .map(|row| ClassificationMappingItem {
+            id: row.get("id"),
+            source_concept_id: row.get("source_concept_id"),
+            source_system_id: row.get("source_system_id"),
+            source_code: row.get("source_code"),
+            target_concept_id: row.get("target_concept_id"),
+            target_system_id: row.get("target_system_id"),
+            target_code: row.get("target_code"),
+            relationship_type: row.get("relationship_type"),
+            lifecycle: row.get("lifecycle"),
+            created_at: row.get("created_at"),
+        })
+        .collect();
+    let page = page(items, limit, offset);
+    (
+        StatusCode::OK,
+        Json(CrosswalkMappingPage {
+            items: page.items,
+            limit: page.limit,
+            offset: page.offset,
+            has_more: page.has_more,
+            next_offset: page.next_offset,
+            semantics: "Mappings are returned as persisted with their direction, relationship type, and lifecycle; no missing mappings are inferred.",
+        }),
+    )
+        .into_response()
+}
+
 async fn crosswalk_mapping(
     State(state): State<Arc<AppState>>,
     Path(mapping_id): Path<i64>,
@@ -2129,6 +2256,7 @@ async fn main() {
             get(classification_mapping_reviews),
         )
         .route("/api/v1/search", get(classifications))
+        .route("/api/v1/crosswalk", get(crosswalk_mappings))
         .route("/api/v1/crosswalk/{id}", get(crosswalk_mapping))
         .route(
             "/api/v1/crosswalk/{id}/evidence",
@@ -2155,11 +2283,12 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        AppState, ChangesQuery, CrosswalkCoverageQuery, HierarchyQuery, ObservationQuery,
-        classification_evidence, classification_hierarchy, classification_history,
-        classification_mapping_reviews, classification_mappings, classification_observations,
-        crosswalk_coverage, crosswalk_mapping, crosswalk_mapping_evidence, graph_health, page,
-        source_snapshots, sources, system_releases, taxonomy_changes,
+        AppState, ChangesQuery, CrosswalkCoverageQuery, CrosswalkMappingsQuery, HierarchyQuery,
+        ObservationQuery, classification_evidence, classification_hierarchy,
+        classification_history, classification_mapping_reviews, classification_mappings,
+        classification_observations, crosswalk_coverage, crosswalk_mapping,
+        crosswalk_mapping_evidence, crosswalk_mappings, graph_health, page, source_snapshots,
+        sources, system_releases, taxonomy_changes,
     };
     use axum::{body::to_bytes, extract::State, http::StatusCode, response::IntoResponse};
     use petgraph::{algo::is_cyclic_directed, graph::DiGraph};
@@ -3087,6 +3216,20 @@ mod tests {
         .await
         .into_response();
         assert_eq!(evidence.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let listing = crosswalk_mappings(
+            State(Arc::new(AppState { database: None })),
+            axum::extract::Query(CrosswalkMappingsQuery {
+                source_system_id: None,
+                target_system_id: None,
+                relationship_type: None,
+                lifecycle: None,
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(listing.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[tokio::test]
@@ -4303,9 +4446,109 @@ mod tests {
             "INSERT INTO crosswalk_mappings (source_concept_id, target_concept_id, relationship_type, lifecycle) \
              VALUES ($1, $2, 'observed_mapping', 'candidate') RETURNING id",
         ).bind(&source_id).bind(&target_id).fetch_one(&pool).await.unwrap();
+        let second_mapping_id: i64 = sqlx::query_scalar(
+            "INSERT INTO crosswalk_mappings (source_concept_id, target_concept_id, relationship_type, lifecycle) \
+             VALUES ($1, $2, 'close_match', 'reviewed') RETURNING id",
+        ).bind(&source_id).bind(&target_id).fetch_one(&pool).await.unwrap();
+        let third_mapping_id: i64 = sqlx::query_scalar(
+            "INSERT INTO crosswalk_mappings (source_concept_id, target_concept_id, relationship_type, lifecycle) \
+             VALUES ($1, $2, 'related_match', 'candidate') RETURNING id",
+        ).bind(&source_id).bind(&target_id).fetch_one(&pool).await.unwrap();
         let state = State(Arc::new(AppState {
             database: Some(pool.clone()),
         }));
+
+        let listing = crosswalk_mappings(
+            state.clone(),
+            axum::extract::Query(CrosswalkMappingsQuery {
+                source_system_id: Some("chicago-iucr".to_owned()),
+                target_system_id: Some("chicago-fbi-field".to_owned()),
+                relationship_type: None,
+                lifecycle: Some("candidate".to_owned()),
+                limit: Some(1),
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(listing.status(), StatusCode::OK);
+        let body = to_bytes(listing.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"].as_array().unwrap().len(), 1);
+        assert_eq!(payload["items"][0]["id"], third_mapping_id);
+        assert_eq!(payload["items"][0]["source_code"], format!("SRC{unique}"));
+        assert_eq!(payload["items"][0]["target_code"], format!("DST{unique}"));
+        assert_eq!(payload["has_more"], true);
+        assert_eq!(payload["next_offset"], 1);
+
+        let filtered_listing = crosswalk_mappings(
+            state.clone(),
+            axum::extract::Query(CrosswalkMappingsQuery {
+                source_system_id: None,
+                target_system_id: None,
+                relationship_type: Some("observed_mapping".to_owned()),
+                lifecycle: None,
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        let body = to_bytes(filtered_listing.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"].as_array().unwrap().len(), 1);
+        assert_eq!(payload["items"][0]["id"], mapping_id);
+
+        let lifecycle_filter = crosswalk_mappings(
+            state.clone(),
+            axum::extract::Query(CrosswalkMappingsQuery {
+                source_system_id: None,
+                target_system_id: None,
+                relationship_type: None,
+                lifecycle: Some("reviewed".to_owned()),
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        let body = to_bytes(lifecycle_filter.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"].as_array().unwrap().len(), 1);
+        assert_eq!(payload["items"][0]["id"], second_mapping_id);
+
+        let empty_listing = crosswalk_mappings(
+            state.clone(),
+            axum::extract::Query(CrosswalkMappingsQuery {
+                source_system_id: Some(format!("missing-{unique}")),
+                target_system_id: None,
+                relationship_type: None,
+                lifecycle: None,
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(empty_listing.status(), StatusCode::OK);
+        let body = to_bytes(empty_listing.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"], serde_json::json!([]));
+
+        let invalid_filter = crosswalk_mappings(
+            state.clone(),
+            axum::extract::Query(CrosswalkMappingsQuery {
+                source_system_id: None,
+                target_system_id: None,
+                relationship_type: Some("invalid".to_owned()),
+                lifecycle: None,
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(invalid_filter.status(), StatusCode::BAD_REQUEST);
 
         let detail = crosswalk_mapping(state.clone(), axum::extract::Path(mapping_id))
             .await
@@ -4377,6 +4620,16 @@ mod tests {
         assert_eq!(missing_evidence.status(), StatusCode::NOT_FOUND);
         sqlx::query("DELETE FROM crosswalk_mappings WHERE id = $1")
             .bind(mapping_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM crosswalk_mappings WHERE id = $1")
+            .bind(second_mapping_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM crosswalk_mappings WHERE id = $1")
+            .bind(third_mapping_id)
             .execute(&pool)
             .await
             .unwrap();
