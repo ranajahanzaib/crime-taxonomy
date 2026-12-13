@@ -644,6 +644,76 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/crosswalk/{id}:
+    get:
+      operationId: getCrosswalkMapping
+      summary: Get one persisted crosswalk mapping
+      description: Returns the stored mapping direction, endpoint classification details, relationship type, and lifecycle without inferring equivalence.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64, minimum: 1 }
+      responses:
+        '200':
+          description: Persisted mapping details.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClassificationMappingItem' }
+        '404':
+          description: Mapping was not found.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /api/v1/crosswalk/{id}/evidence:
+    get:
+      operationId: listCrosswalkMappingEvidence
+      summary: List evidence recorded for one mapping
+      description: Returns persisted evidence in stable newest first order. Evidence does not by itself establish equivalence.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: A bounded page of persisted mapping evidence; empty when no evidence is recorded.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrosswalkEvidencePage' }
+        '404':
+          description: Mapping was not found.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /api/v1/crosswalk/coverage:
     get:
       operationId: getCrosswalkCoverage
@@ -1185,6 +1255,36 @@ components:
           minimum: 0
           maximum: 1
           description: Null when the eligible source population is empty.
+    CrosswalkEvidenceItem:
+      type: object
+      required: [id, mapping_id, evidence_type, source_snapshot_id, observation_count, evidence, retrieved_at]
+      properties:
+        id: { type: integer, format: int64 }
+        mapping_id: { type: integer, format: int64 }
+        evidence_type:
+          type: string
+          enum: [official_definition, official_crosswalk, observed_records, expert_review, conflicting_definition]
+        source_snapshot_id: { type: [integer, 'null'], format: int64 }
+        observation_count: { type: [integer, 'null'], minimum: 0, format: int64 }
+        evidence: { type: object, additionalProperties: true }
+        retrieved_at: { type: string, format: date-time }
+    CrosswalkEvidencePage:
+      type: object
+      required: [mapping_id, items, limit, offset, has_more, next_offset, semantics]
+      properties:
+        mapping_id: { type: integer, format: int64 }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/CrosswalkEvidenceItem' }
+        limit: { type: integer }
+        offset: { type: integer }
+        has_more: { type: boolean }
+        next_offset:
+          type: [integer, 'null']
+          description: Offset to request for the next page, or null when this is the last page.
+        semantics:
+          type: string
+          const: Only persisted evidence attached to this mapping is returned; evidence does not by itself establish equivalence.
     CrosswalkCoverage:
       type: object
       required: [source_system_id, target_system_id, source_release_id, target_release_id, eligible_source_classifications, observed, candidate, accepted, documented, semantics]

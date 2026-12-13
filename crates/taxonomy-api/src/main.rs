@@ -134,6 +134,28 @@ struct ClassificationMappingItem {
 }
 
 #[derive(Serialize)]
+struct CrosswalkEvidenceItem {
+    id: i64,
+    mapping_id: i64,
+    evidence_type: String,
+    source_snapshot_id: Option<i64>,
+    observation_count: Option<i64>,
+    evidence: serde_json::Value,
+    retrieved_at: String,
+}
+
+#[derive(Serialize)]
+struct CrosswalkEvidencePage {
+    mapping_id: i64,
+    items: Vec<CrosswalkEvidenceItem>,
+    limit: i64,
+    offset: i64,
+    has_more: bool,
+    next_offset: Option<i64>,
+    semantics: &'static str,
+}
+
+#[derive(Serialize)]
 struct ClassificationMappingPage {
     classification_id: String,
     items: Vec<ClassificationMappingItem>,
@@ -1541,6 +1563,114 @@ fn coverage_metric(covered: i64, eligible: i64) -> CoverageMetric {
     }
 }
 
+async fn crosswalk_mapping(
+    State(state): State<Arc<AppState>>,
+    Path(mapping_id): Path<i64>,
+) -> impl IntoResponse {
+    let Some(pool) = &state.database else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"database_unavailable"})),
+        )
+            .into_response();
+    };
+    let row = match sqlx::query(
+        "SELECT mapping.id, mapping.source_concept_id, source.system_id AS source_system_id, \
+                source.external_code AS source_code, mapping.target_concept_id, \
+                target.system_id AS target_system_id, target.external_code AS target_code, \
+                mapping.relationship_type, mapping.lifecycle, \
+                to_char(mapping.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at \
+         FROM crosswalk_mappings AS mapping \
+         JOIN classification_concepts AS source ON source.id = mapping.source_concept_id \
+         JOIN classification_concepts AS target ON target.id = mapping.target_concept_id \
+         WHERE mapping.id = $1",
+    )
+    .bind(mapping_id)
+    .fetch_optional(pool)
+    .await {
+        Ok(Some(row)) => row,
+        Ok(None) => return (StatusCode::NOT_FOUND, Json(serde_json::json!({"error":"mapping_not_found"}))).into_response(),
+        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error":"database_query_failed"}))).into_response(),
+    };
+    let mapping = ClassificationMappingItem {
+        id: row.get("id"),
+        source_concept_id: row.get("source_concept_id"),
+        source_system_id: row.get("source_system_id"),
+        source_code: row.get("source_code"),
+        target_concept_id: row.get("target_concept_id"),
+        target_system_id: row.get("target_system_id"),
+        target_code: row.get("target_code"),
+        relationship_type: row.get("relationship_type"),
+        lifecycle: row.get("lifecycle"),
+        created_at: row.get("created_at"),
+    };
+    (StatusCode::OK, Json(mapping)).into_response()
+}
+
+async fn crosswalk_mapping_evidence(
+    State(state): State<Arc<AppState>>,
+    Path(mapping_id): Path<i64>,
+    Query(params): Query<ObservationQuery>,
+) -> impl IntoResponse {
+    let Some(pool) = &state.database else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"database_unavailable"})),
+        )
+            .into_response();
+    };
+    let limit = params.limit.unwrap_or(50).clamp(1, 100);
+    let offset = params.offset.unwrap_or(0).max(0);
+    match sqlx::query_scalar::<_, i32>("SELECT 1 FROM crosswalk_mappings WHERE id = $1")
+        .bind(mapping_id)
+        .fetch_optional(pool)
+        .await
+    {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({"error":"mapping_not_found"})),
+            )
+                .into_response();
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    }
+    let rows = match sqlx::query(
+        "SELECT id, mapping_id, evidence_type, source_snapshot_id, observation_count, evidence, \
+                to_char(retrieved_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS retrieved_at \
+         FROM mapping_evidence WHERE mapping_id = $1 \
+         ORDER BY retrieved_at DESC, id DESC LIMIT $2 OFFSET $3",
+    ).bind(mapping_id).bind(limit + 1).bind(offset).fetch_all(pool).await {
+        Ok(rows) => rows,
+        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error":"database_query_failed"}))).into_response(),
+    };
+    let items = rows
+        .iter()
+        .map(|row| CrosswalkEvidenceItem {
+            id: row.get("id"),
+            mapping_id: row.get("mapping_id"),
+            evidence_type: row.get("evidence_type"),
+            source_snapshot_id: row.get("source_snapshot_id"),
+            observation_count: row.get("observation_count"),
+            evidence: row.get("evidence"),
+            retrieved_at: row.get("retrieved_at"),
+        })
+        .collect();
+    let page = page(items, limit, offset);
+    (StatusCode::OK, Json(CrosswalkEvidencePage {
+        mapping_id, items: page.items, limit: page.limit, offset: page.offset,
+        has_more: page.has_more, next_offset: page.next_offset,
+        semantics: "Only persisted evidence attached to this mapping is returned; evidence does not by itself establish equivalence.",
+    })).into_response()
+}
+
 async fn crosswalk_coverage(
     State(state): State<Arc<AppState>>,
     Query(query): Query<CrosswalkCoverageQuery>,
@@ -1999,6 +2129,11 @@ async fn main() {
             get(classification_mapping_reviews),
         )
         .route("/api/v1/search", get(classifications))
+        .route("/api/v1/crosswalk/{id}", get(crosswalk_mapping))
+        .route(
+            "/api/v1/crosswalk/{id}/evidence",
+            get(crosswalk_mapping_evidence),
+        )
         .route("/api/v1/crosswalk/coverage", get(crosswalk_coverage))
         .route("/api/v1/graph/statistics", get(graph_health))
         .route("/api/v1/graph", get(graph))
@@ -2023,8 +2158,8 @@ mod tests {
         AppState, ChangesQuery, CrosswalkCoverageQuery, HierarchyQuery, ObservationQuery,
         classification_evidence, classification_hierarchy, classification_history,
         classification_mapping_reviews, classification_mappings, classification_observations,
-        crosswalk_coverage, graph_health, page, source_snapshots, sources, system_releases,
-        taxonomy_changes,
+        crosswalk_coverage, crosswalk_mapping, crosswalk_mapping_evidence, graph_health, page,
+        source_snapshots, sources, system_releases, taxonomy_changes,
     };
     use axum::{body::to_bytes, extract::State, http::StatusCode, response::IntoResponse};
     use petgraph::{algo::is_cyclic_directed, graph::DiGraph};
@@ -2932,6 +3067,26 @@ mod tests {
         let body = to_bytes(response.into_body(), 1024).await.unwrap();
         let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(payload["error"], "database_unavailable");
+    }
+
+    #[tokio::test]
+    async fn crosswalk_endpoints_report_unconfigured_database() {
+        let state = State(Arc::new(AppState { database: None }));
+        let detail = crosswalk_mapping(state.clone(), axum::extract::Path(1))
+            .await
+            .into_response();
+        assert_eq!(detail.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let evidence = crosswalk_mapping_evidence(
+            state,
+            axum::extract::Path(1),
+            axum::extract::Query(ObservationQuery {
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(evidence.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[tokio::test]
@@ -4123,6 +4278,114 @@ mod tests {
         assert!(!is_cyclic_directed(&graph));
         graph.add_edge(murder, homicide, "narrower_than");
         assert!(is_cyclic_directed(&graph));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the migrated PostgreSQL service"]
+    async fn crosswalk_mapping_endpoints_return_persisted_details_and_paged_evidence() {
+        let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+        let pool = PgPool::connect(&database_url).await.unwrap();
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+            .to_string();
+        let source_id = format!("api-test-crosswalk-source-{unique}");
+        let target_id = format!("api-test-crosswalk-target-{unique}");
+        for (id, system, code) in [
+            (&source_id, "chicago-iucr", "SRC"),
+            (&target_id, "chicago-fbi-field", "DST"),
+        ] {
+            sqlx::query("INSERT INTO classification_concepts (id, system_id, external_code) VALUES ($1, $2, $3)")
+                .bind(id).bind(system).bind(format!("{code}{unique}")).execute(&pool).await.unwrap();
+        }
+        let mapping_id: i64 = sqlx::query_scalar(
+            "INSERT INTO crosswalk_mappings (source_concept_id, target_concept_id, relationship_type, lifecycle) \
+             VALUES ($1, $2, 'observed_mapping', 'candidate') RETURNING id",
+        ).bind(&source_id).bind(&target_id).fetch_one(&pool).await.unwrap();
+        let state = State(Arc::new(AppState {
+            database: Some(pool.clone()),
+        }));
+
+        let detail = crosswalk_mapping(state.clone(), axum::extract::Path(mapping_id))
+            .await
+            .into_response();
+        assert_eq!(detail.status(), StatusCode::OK);
+        let body = to_bytes(detail.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["id"], mapping_id);
+        assert_eq!(payload["source_concept_id"], source_id);
+        assert_eq!(payload["source_system_id"], "chicago-iucr");
+        assert_eq!(payload["source_code"], format!("SRC{unique}"));
+        assert_eq!(payload["target_concept_id"], target_id);
+        assert_eq!(payload["relationship_type"], "observed_mapping");
+
+        let empty = crosswalk_mapping_evidence(
+            state.clone(),
+            axum::extract::Path(mapping_id),
+            axum::extract::Query(ObservationQuery {
+                limit: Some(1),
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(empty.status(), StatusCode::OK);
+        let body = to_bytes(empty.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["mapping_id"], mapping_id);
+        assert_eq!(payload["items"], serde_json::json!([]));
+
+        sqlx::query(
+            "INSERT INTO mapping_evidence (mapping_id, evidence_type, observation_count, evidence, retrieved_at) \
+             VALUES ($1, 'observed_records', 3, '{\"n\":1}', now() - interval '2 days'), \
+                    ($1, 'official_definition', NULL, '{\"n\":2}', now() - interval '1 day')",
+        ).bind(mapping_id).execute(&pool).await.unwrap();
+        let first_page = crosswalk_mapping_evidence(
+            state.clone(),
+            axum::extract::Path(mapping_id),
+            axum::extract::Query(ObservationQuery {
+                limit: Some(1),
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(first_page.status(), StatusCode::OK);
+        let body = to_bytes(first_page.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"].as_array().unwrap().len(), 1);
+        assert_eq!(payload["items"][0]["evidence_type"], "official_definition");
+        assert_eq!(payload["items"][0]["evidence"]["n"], 2);
+        assert_eq!(payload["has_more"], true);
+        assert_eq!(payload["next_offset"], 1);
+
+        let missing = crosswalk_mapping(state.clone(), axum::extract::Path(i64::MAX))
+            .await
+            .into_response();
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        let missing_evidence = crosswalk_mapping_evidence(
+            state,
+            axum::extract::Path(i64::MAX),
+            axum::extract::Query(ObservationQuery {
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(missing_evidence.status(), StatusCode::NOT_FOUND);
+        sqlx::query("DELETE FROM crosswalk_mappings WHERE id = $1")
+            .bind(mapping_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM classification_concepts WHERE id IN ($1, $2)")
+            .bind(&source_id)
+            .bind(&target_id)
+            .execute(&pool)
+            .await
+            .unwrap();
     }
 
     #[test]
