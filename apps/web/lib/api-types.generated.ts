@@ -326,6 +326,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/crosswalk/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get one persisted crosswalk mapping
+         * @description Returns the stored mapping direction, endpoint classification details, relationship type, and lifecycle without inferring equivalence.
+         */
+        get: operations["getCrosswalkMapping"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/crosswalk/{id}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List evidence recorded for one mapping
+         * @description Returns persisted evidence in stable newest first order. Evidence does not by itself establish equivalence.
+         */
+        get: operations["listCrosswalkMappingEvidence"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/crosswalk/coverage": {
         parameters: {
             query?: never;
@@ -727,6 +767,35 @@ export interface components {
             eligible_source_classifications: number;
             /** @description Null when the eligible source population is empty. */
             coverage: number | null;
+        };
+        CrosswalkEvidenceItem: {
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            mapping_id: number;
+            /** @enum {string} */
+            evidence_type: "official_definition" | "official_crosswalk" | "observed_records" | "expert_review" | "conflicting_definition";
+            /** Format: int64 */
+            source_snapshot_id: number | null;
+            /** Format: int64 */
+            observation_count: number | null;
+            evidence: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            retrieved_at: string;
+        };
+        CrosswalkEvidencePage: {
+            /** Format: int64 */
+            mapping_id: number;
+            items: components["schemas"]["CrosswalkEvidenceItem"][];
+            limit: number;
+            offset: number;
+            has_more: boolean;
+            /** @description Offset to request for the next page, or null when this is the last page. */
+            next_offset: number | null;
+            /** @constant */
+            semantics: "Only persisted evidence attached to this mapping is returned; evidence does not by itself establish equivalence.";
         };
         CrosswalkCoverage: {
             source_system_id: string;
@@ -1511,6 +1580,107 @@ export interface operations {
                 };
             };
             /** @description Classification was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getCrosswalkMapping: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Persisted mapping details. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassificationMappingItem"];
+                };
+            };
+            /** @description Mapping was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listCrosswalkMappingEvidence: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A bounded page of persisted mapping evidence; empty when no evidence is recorded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrosswalkEvidencePage"];
+                };
+            };
+            /** @description Mapping was not found. */
             404: {
                 headers: {
                     [name: string]: unknown;
