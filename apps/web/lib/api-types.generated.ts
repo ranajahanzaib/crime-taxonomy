@@ -286,6 +286,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search persisted crosswalk evidence
+         * @description Returns persisted evidence and the mapping it supports in stable newest-first order. Evidence does not by itself establish equivalence.
+         */
+        get: operations["searchMappingEvidence"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/classifications/{id}/mappings": {
         parameters: {
             query?: never;
@@ -679,6 +699,16 @@ export interface components {
             next_offset: number | null;
             /** @constant */
             semantics: "Only persisted evidence attached to mappings involving this classification is returned; evidence does not by itself establish equivalence.";
+        };
+        EvidenceSearchPage: {
+            items: components["schemas"]["ClassificationEvidenceItem"][];
+            limit: number;
+            offset: number;
+            has_more: boolean;
+            /** @description Offset to request for the next page, or null when this is the last page. */
+            next_offset: number | null;
+            /** @constant */
+            semantics: "Only persisted evidence attached to crosswalk mappings is returned; evidence does not by itself establish equivalence.";
         };
         ClassificationMappingItem: {
             /** Format: int64 */
@@ -1503,6 +1533,59 @@ export interface operations {
             };
             /** @description Classification was not found. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    searchMappingEvidence: {
+        parameters: {
+            query?: {
+                source_system_id?: string;
+                target_system_id?: string;
+                evidence_type?: "official_definition" | "official_crosswalk" | "observed_records" | "expert_review" | "conflicting_definition";
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A bounded page of persisted mapping evidence; empty when no evidence matches. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceSearchPage"];
+                };
+            };
+            /** @description The evidence type filter is invalid. */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

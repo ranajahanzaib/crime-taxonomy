@@ -552,6 +552,55 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/evidence:
+    get:
+      operationId: searchMappingEvidence
+      summary: Search persisted crosswalk evidence
+      description: Returns persisted evidence and the mapping it supports in stable newest-first order. Evidence does not by itself establish equivalence.
+      parameters:
+        - name: source_system_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: target_system_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: evidence_type
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [official_definition, official_crosswalk, observed_records, expert_review, conflicting_definition]
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: A bounded page of persisted mapping evidence; empty when no evidence matches.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EvidenceSearchPage' }
+        '400':
+          description: The evidence type filter is invalid.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /api/v1/classifications/{id}/mappings:
     get:
       operationId: listClassificationMappings
@@ -1165,6 +1214,22 @@ components:
         semantics:
           type: string
           const: Only persisted evidence attached to mappings involving this classification is returned; evidence does not by itself establish equivalence.
+    EvidenceSearchPage:
+      type: object
+      required: [items, limit, offset, has_more, next_offset, semantics]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ClassificationEvidenceItem' }
+        limit: { type: integer }
+        offset: { type: integer }
+        has_more: { type: boolean }
+        next_offset:
+          type: [integer, 'null']
+          description: Offset to request for the next page, or null when this is the last page.
+        semantics:
+          type: string
+          const: Only persisted evidence attached to crosswalk mappings is returned; evidence does not by itself establish equivalence.
     ClassificationMappingItem:
       type: object
       required: [id, source_concept_id, source_system_id, source_code, target_concept_id, target_system_id, target_code, relationship_type, lifecycle, created_at]
