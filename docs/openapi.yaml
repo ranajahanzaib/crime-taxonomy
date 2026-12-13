@@ -5,9 +5,9 @@ info:
   description: >-
     Current Axum API surface for health, metadata, systems, sources,
     classification lookup/search, persisted history, hierarchy, mapping
-    evidence, crosswalk mappings, mapping reviews, and graph statistics. Classification
-    namespaces remain distinct; observed associations do not imply semantic
-    equivalence.
+    evidence, crosswalk mappings, mapping reviews, paginated graph data, and
+    graph statistics. Classification namespaces remain distinct; observed
+    associations do not imply semantic equivalence.
 servers:
   - url: http://localhost:8080
 paths:
