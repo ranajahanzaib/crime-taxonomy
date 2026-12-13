@@ -322,7 +322,7 @@ curl -s http://127.0.0.1:8080/api/v1/metadata | jq .
 
 ### Database architecture and current limits
 
-PostgreSQL is the persistence target for versioned classifications, source snapshots, observations, mappings, evidence, reviews, and graph metadata. The current foundation migration defines these normalized tables and indexes. The Rust API connects to PostgreSQL when `DATABASE_URL` is configured; without it, health and metadata are available, while database-backed routes report that the database is unavailable. The checked-in JSON snapshots served by the static web application are produced by the Python ingestion pipeline and are not automatically loaded into PostgreSQL.
+PostgreSQL is the persistence target for versioned classifications, source snapshots, observations, mappings, evidence, reviews, and graph metadata. The Rust API connects to PostgreSQL when `DATABASE_URL` is configured; without it, health and metadata are available, while database-backed routes report that the database is unavailable. The checked-in JSON snapshots served by the static web application are produced by the Python ingestion pipeline. Load a validated snapshot into PostgreSQL with `make db-import` after configuring `DATABASE_URL` and applying migrations.
 
 The current database-backed API exposes health/readiness and metadata, persisted systems and source snapshots, classification listing/search/detail, observations, history, hierarchy, mapping evidence, mappings and review records, graph pages, and graph statistics. Graph pages are bounded to 500 versioned classifications, can be filtered by system and release, and return stored hierarchy and mapping edges as distinct relationship kinds. An edge appears in a page only when both endpoint concepts are present in that page. The broader traversal, crosswalk analytics, comparison, layout, and export endpoints in the project plan are not all available through the API. The static atlas and research workspaces provide the documented client-side exports for the loaded source snapshots.
 
@@ -348,6 +348,29 @@ make derive-analysis
 ```
 
 Snapshot checksums and retrieval metadata are tracked in `data/manifests/latest.json`.
+
+To publish the checked-in snapshot into PostgreSQL, start the database, apply
+the schema migrations, and import the normalized files:
+
+```sh
+make db-up
+DATABASE_URL=postgres://crime_taxonomy:local_development_only@localhost:5432/crime_taxonomy sh database/migrate.sh
+make db-import DATABASE_URL=postgres://crime_taxonomy:local_development_only@localhost:5432/crime_taxonomy
+```
+
+The importer verifies every source file against the manifest before writing.
+It records a content-derived ingestion run, source snapshots, versioned
+classifications, grouped observations, candidate co-occurrence mappings and
+their evidence, curated reviews, and release-to-release changes. Publication
+uses one database transaction. Invalid records are stored in
+`ingestion_quarantine`, the run is marked failed, and the previously published
+data remains intact. The command prints the run ID; resume a failed run with
+`DATABASE_URL=... uv run --project ingestion python ingestion/load_postgres.py --resume-run <run-id>`.
+Repeating a successful import with unchanged inputs returns the existing run
+without duplicating records. Optional human-curated reviews can be supplied in
+`data/curated/mapping_reviews.json`; each review identifies source and target
+system/code, relationship type, decision, reviewer, rationale, and creation
+timestamp, and must refer to an imported mapping.
 
 To propose an upstream snapshot refresh from GitHub Actions, run the manual **Source refresh** workflow. It validates the normalized data and opens a draft pull request only when the snapshots change; a failed refresh does not publish partial files to `main`.
 
