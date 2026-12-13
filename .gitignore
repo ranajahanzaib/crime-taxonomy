@@ -31,6 +31,8 @@ PLAN.md
 .idea/
 .vercel/
 .now/
+.wrangler/
+**/test-results/
 *.log
 *.cpuprofile
 pids/

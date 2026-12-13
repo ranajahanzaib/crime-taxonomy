@@ -15,14 +15,22 @@ make ingest
 make dev
 ```
 
-Run the checks relevant to a change before opening a pull request:
+Run the same validation jobs as GitHub Actions before opening a pull request:
 
 ```sh
-make test
-make lint
-corepack pnpm --filter @crime-taxonomy/web typecheck
-corepack pnpm --filter @crime-taxonomy/web build
+make ci
 ```
+
+`make ci` starts the local PostgreSQL service, then runs the Python, Rust, web,
+browser, and database checks in sequence. It requires Docker Compose, the
+repository dependencies installed with `make setup`, and network access for
+installing Chromium on first use. Set `DATABASE_URL` to use an existing
+PostgreSQL instance instead of the local Compose default.
+
+For focused changes, run the matching job target: `make ci-python`,
+`make ci-rust`, `make ci-web`, `make ci-browser`, or `make ci-database`.
+`make ci-web` regenerates API types and fails if the generated file is out of
+sync with `docs/openapi.yaml`.
 
 ### Contribution guidelines
 
