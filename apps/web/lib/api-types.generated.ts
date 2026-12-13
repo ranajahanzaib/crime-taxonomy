@@ -206,6 +206,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List persisted taxonomy change events
+         * @description Returns only recorded taxonomy_changes events, newest first. Optional system, target release, and change type filters are combined. An empty result does not establish that no historical change occurred.
+         */
+        get: operations["listTaxonomyChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/classifications/{id}/history": {
         parameters: {
             query?: never;
@@ -509,6 +529,35 @@ export interface components {
             next_offset: number | null;
             /** @constant */
             semantics: "Only recorded taxonomy change events are returned; an empty result does not prove that no historical change occurred.";
+        };
+        TaxonomyChangeItem: {
+            /** Format: int64 */
+            id: number;
+            system_id: string;
+            from_release_id: string | null;
+            to_release_id: string;
+            concept_id: string | null;
+            /** @enum {string} */
+            change_type: "added" | "removed" | "label_changed" | "status_changed" | "definition_changed";
+            before_value: {
+                [key: string]: unknown;
+            } | null;
+            after_value: {
+                [key: string]: unknown;
+            } | null;
+            /** Format: date-time */
+            detected_at: string;
+        };
+        TaxonomyChangesPage: {
+            system_id: string | null;
+            to_release_id: string | null;
+            change_type: string | null;
+            items: components["schemas"]["TaxonomyChangeItem"][];
+            limit: number;
+            offset: number;
+            has_more: boolean;
+            next_offset: number | null;
+            semantics: string;
         };
         HierarchyItem: {
             classification_id: string;
@@ -1114,6 +1163,70 @@ export interface operations {
                 };
             };
             /** @description Classification was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listTaxonomyChanges: {
+        parameters: {
+            query?: {
+                system_id?: string;
+                to_release_id?: string;
+                change_type?: "added" | "removed" | "label_changed" | "status_changed" | "definition_changed";
+                /** @description Clamped to 1 through 100; defaults to 50. */
+                limit?: number;
+                /** @description Negative values are treated as zero. */
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated persisted taxonomy change events. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaxonomyChangesPage"];
+                };
+            };
+            /** @description Change type is not supported. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A requested system or release was not found. */
             404: {
                 headers: {
                     [name: string]: unknown;

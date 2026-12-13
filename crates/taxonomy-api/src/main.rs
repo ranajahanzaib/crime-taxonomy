@@ -328,6 +328,41 @@ struct ClassificationHistoryPage {
 }
 
 #[derive(Deserialize)]
+struct ChangesQuery {
+    system_id: Option<String>,
+    to_release_id: Option<String>,
+    change_type: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+#[derive(Serialize)]
+struct TaxonomyChangeItem {
+    id: i64,
+    system_id: String,
+    from_release_id: Option<String>,
+    to_release_id: String,
+    concept_id: Option<String>,
+    change_type: String,
+    before_value: Option<serde_json::Value>,
+    after_value: Option<serde_json::Value>,
+    detected_at: String,
+}
+
+#[derive(Serialize)]
+struct TaxonomyChangesPage {
+    system_id: Option<String>,
+    to_release_id: Option<String>,
+    change_type: Option<String>,
+    items: Vec<TaxonomyChangeItem>,
+    limit: i64,
+    offset: i64,
+    has_more: bool,
+    next_offset: Option<i64>,
+    semantics: &'static str,
+}
+
+#[derive(Deserialize)]
 struct HierarchyQuery {
     release_id: String,
     direction: Option<String>,
@@ -908,6 +943,126 @@ async fn classification_history(
             has_more: page.has_more,
             next_offset: page.next_offset,
             semantics: "Only recorded taxonomy change events are returned; an empty result does not prove that no historical change occurred.",
+        }),
+    )
+        .into_response()
+}
+
+async fn taxonomy_changes(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<ChangesQuery>,
+) -> impl IntoResponse {
+    if let Some(change_type) = query.change_type.as_deref()
+        && !matches!(
+            change_type,
+            "added" | "removed" | "label_changed" | "status_changed" | "definition_changed"
+        )
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error":"invalid_change_type"})),
+        )
+            .into_response();
+    }
+    let Some(pool) = &state.database else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"database_unavailable"})),
+        )
+            .into_response();
+    };
+    let limit = query.limit.unwrap_or(50).clamp(1, 100);
+    let offset = query.offset.unwrap_or(0).max(0);
+
+    let validation = sqlx::query(
+        "SELECT \
+           ($1::text IS NULL OR EXISTS (SELECT 1 FROM classification_systems WHERE id=$1)) AS system_exists, \
+           ($2::text IS NULL OR EXISTS (SELECT 1 FROM taxonomy_releases WHERE id=$2 AND ($1::text IS NULL OR system_id=$1))) AS release_exists",
+    )
+    .bind(&query.system_id)
+    .bind(&query.to_release_id)
+    .fetch_one(pool)
+    .await;
+    let validation = match validation {
+        Ok(row) => row,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+    if !validation.get::<bool, _>("system_exists") {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error":"system_not_found"})),
+        )
+            .into_response();
+    }
+    if !validation.get::<bool, _>("release_exists") {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error":"release_not_found"})),
+        )
+            .into_response();
+    }
+
+    let rows = match sqlx::query(
+        "SELECT event.id, event.system_id, event.from_release_id, event.to_release_id, \
+         event.concept_id, event.change_type, event.before_value, event.after_value, \
+         to_char(event.detected_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS detected_at \
+         FROM taxonomy_changes AS event \
+         WHERE ($1::text IS NULL OR event.system_id=$1) \
+           AND ($2::text IS NULL OR event.to_release_id=$2) \
+           AND ($3::text IS NULL OR event.change_type=$3) \
+         ORDER BY event.detected_at DESC, event.id DESC \
+         LIMIT $4 OFFSET $5",
+    )
+    .bind(&query.system_id)
+    .bind(&query.to_release_id)
+    .bind(&query.change_type)
+    .bind(limit + 1)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+    let items = rows
+        .iter()
+        .map(|row| TaxonomyChangeItem {
+            id: row.get("id"),
+            system_id: row.get("system_id"),
+            from_release_id: row.get("from_release_id"),
+            to_release_id: row.get("to_release_id"),
+            concept_id: row.get("concept_id"),
+            change_type: row.get("change_type"),
+            before_value: row.get("before_value"),
+            after_value: row.get("after_value"),
+            detected_at: row.get("detected_at"),
+        })
+        .collect();
+    let page = page(items, limit, offset);
+    (
+        StatusCode::OK,
+        Json(TaxonomyChangesPage {
+            system_id: query.system_id,
+            to_release_id: query.to_release_id,
+            change_type: query.change_type,
+            items: page.items,
+            limit: page.limit,
+            offset: page.offset,
+            has_more: page.has_more,
+            next_offset: page.next_offset,
+            semantics: "Only persisted taxonomy_changes events are returned; an empty result does not establish that no historical change occurred.",
         }),
     )
         .into_response()
@@ -1812,6 +1967,7 @@ async fn main() {
         .route("/api/v1/health", get(health))
         .route("/api/v1/ready", get(ready))
         .route("/api/v1/metadata", get(metadata))
+        .route("/api/v1/changes", get(taxonomy_changes))
         .route("/api/v1/systems", get(systems))
         .route("/api/v1/systems/{id}/releases", get(system_releases))
         .route("/api/v1/sources", get(sources))
@@ -1864,10 +2020,11 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        AppState, CrosswalkCoverageQuery, HierarchyQuery, ObservationQuery,
+        AppState, ChangesQuery, CrosswalkCoverageQuery, HierarchyQuery, ObservationQuery,
         classification_evidence, classification_hierarchy, classification_history,
         classification_mapping_reviews, classification_mappings, classification_observations,
         crosswalk_coverage, graph_health, page, source_snapshots, sources, system_releases,
+        taxonomy_changes,
     };
     use axum::{body::to_bytes, extract::State, http::StatusCode, response::IntoResponse};
     use petgraph::{algo::is_cyclic_directed, graph::DiGraph};
@@ -2332,6 +2489,248 @@ mod tests {
         let body = to_bytes(response.into_body(), 1024).await.unwrap();
         let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(payload["error"], "database_unavailable");
+    }
+
+    #[tokio::test]
+    async fn taxonomy_changes_endpoint_reports_unconfigured_database() {
+        let response = taxonomy_changes(
+            State(Arc::new(AppState { database: None })),
+            axum::extract::Query(ChangesQuery {
+                system_id: None,
+                to_release_id: None,
+                change_type: None,
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["error"], "database_unavailable");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the migrated PostgreSQL service"]
+    async fn taxonomy_changes_endpoint_filters_and_paginates_recorded_events() {
+        let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+        let pool = PgPool::connect(&database_url).await.unwrap();
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+            .to_string();
+        let system_id = format!("api-test-changes-system-{unique}");
+        let other_system_id = format!("api-test-changes-other-system-{unique}");
+        let from_release_id = format!("api-test-changes-from-{unique}");
+        let to_release_id = format!("api-test-changes-to-{unique}");
+        let unused_release_id = format!("api-test-changes-unused-{unique}");
+        let other_release_id = format!("api-test-changes-other-release-{unique}");
+        let first_concept_id = format!("api-test-changes-concept-one-{unique}");
+        let second_concept_id = format!("api-test-changes-concept-two-{unique}");
+
+        for id in [&system_id, &other_system_id] {
+            sqlx::query(
+                "INSERT INTO classification_systems (id, name, authority, namespace_note) \
+                 VALUES ($1, $1, 'API test', 'Temporary changes fixture')",
+            )
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        for (id, system, label) in [
+            (&from_release_id, &system_id, "From release"),
+            (&to_release_id, &system_id, "Target release"),
+            (&unused_release_id, &system_id, "Unused release"),
+            (&other_release_id, &other_system_id, "Other release"),
+        ] {
+            sqlx::query(
+                "INSERT INTO taxonomy_releases (id, system_id, label, source_url, retrieved_at) \
+                 VALUES ($1, $2, $3, 'https://example.invalid/release', now())",
+            )
+            .bind(id)
+            .bind(system)
+            .bind(format!("{label} {unique}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        for (id, code) in [(&first_concept_id, "ONE"), (&second_concept_id, "TWO")] {
+            sqlx::query(
+                "INSERT INTO classification_concepts (id, system_id, external_code) \
+                 VALUES ($1, $2, $3)",
+            )
+            .bind(id)
+            .bind(&system_id)
+            .bind(format!("{code}-{unique}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO taxonomy_changes \
+             (system_id, from_release_id, to_release_id, concept_id, change_type, before_value, after_value, detected_at) \
+             VALUES ($1, $2, $3, $4, 'label_changed', '{\"label\":\"old\"}', '{\"label\":\"new\"}', now()), \
+                    ($1, $2, $3, $5, 'added', NULL, '{\"label\":\"new\"}', now()), \
+                    ($1, $2, $3, $4, 'status_changed', '{\"active\":true}', '{\"active\":false}', now())",
+        )
+        .bind(&system_id)
+        .bind(&from_release_id)
+        .bind(&to_release_id)
+        .bind(&first_concept_id)
+        .bind(&second_concept_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let state = State(Arc::new(AppState {
+            database: Some(pool.clone()),
+        }));
+        let first_page = taxonomy_changes(
+            state.clone(),
+            axum::extract::Query(ChangesQuery {
+                system_id: Some(system_id.clone()),
+                to_release_id: Some(to_release_id.clone()),
+                change_type: None,
+                limit: Some(2),
+                offset: Some(0),
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(first_page.status(), StatusCode::OK);
+        let body = to_bytes(first_page.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"].as_array().unwrap().len(), 2);
+        assert_eq!(payload["items"][0]["change_type"], "status_changed");
+        assert_eq!(payload["items"][1]["change_type"], "added");
+        assert_eq!(payload["items"][1]["before_value"], serde_json::Value::Null);
+        assert_eq!(payload["has_more"], true);
+        assert_eq!(payload["next_offset"], 2);
+
+        let last_page = taxonomy_changes(
+            state.clone(),
+            axum::extract::Query(ChangesQuery {
+                system_id: Some(system_id.clone()),
+                to_release_id: Some(to_release_id.clone()),
+                change_type: None,
+                limit: Some(2),
+                offset: Some(2),
+            }),
+        )
+        .await
+        .into_response();
+        let body = to_bytes(last_page.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"].as_array().unwrap().len(), 1);
+        assert_eq!(payload["items"][0]["change_type"], "label_changed");
+        assert_eq!(payload["items"][0]["before_value"]["label"], "old");
+        assert_eq!(payload["has_more"], false);
+        assert!(payload["next_offset"].is_null());
+
+        let filtered = taxonomy_changes(
+            state.clone(),
+            axum::extract::Query(ChangesQuery {
+                system_id: Some(system_id.clone()),
+                to_release_id: Some(to_release_id.clone()),
+                change_type: Some("label_changed".to_string()),
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        let body = to_bytes(filtered.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"].as_array().unwrap().len(), 1);
+        assert_eq!(payload["items"][0]["concept_id"], first_concept_id);
+
+        let empty = taxonomy_changes(
+            state.clone(),
+            axum::extract::Query(ChangesQuery {
+                system_id: Some(system_id.clone()),
+                to_release_id: Some(unused_release_id.clone()),
+                change_type: None,
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        let body = to_bytes(empty.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"], serde_json::json!([]));
+
+        let invalid_type = taxonomy_changes(
+            state.clone(),
+            axum::extract::Query(ChangesQuery {
+                system_id: None,
+                to_release_id: None,
+                change_type: Some("unknown".to_string()),
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(invalid_type.status(), StatusCode::BAD_REQUEST);
+
+        let unknown_system = taxonomy_changes(
+            state.clone(),
+            axum::extract::Query(ChangesQuery {
+                system_id: Some(format!("missing-{unique}")),
+                to_release_id: None,
+                change_type: None,
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(unknown_system.status(), StatusCode::NOT_FOUND);
+
+        let mismatched_release = taxonomy_changes(
+            state,
+            axum::extract::Query(ChangesQuery {
+                system_id: Some(system_id.clone()),
+                to_release_id: Some(other_release_id.clone()),
+                change_type: None,
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(mismatched_release.status(), StatusCode::NOT_FOUND);
+
+        sqlx::query("DELETE FROM taxonomy_changes WHERE system_id = $1")
+            .bind(&system_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM classification_concepts WHERE id = ANY($1)")
+            .bind(vec![first_concept_id, second_concept_id])
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM taxonomy_releases WHERE id = ANY($1)")
+            .bind(vec![
+                from_release_id,
+                to_release_id,
+                unused_release_id,
+                other_release_id,
+            ])
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM classification_systems WHERE id = ANY($1)")
+            .bind(vec![system_id, other_system_id])
+            .execute(&pool)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
