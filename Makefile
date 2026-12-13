@@ -124,6 +124,6 @@ ci-browser:
 
 ci-database:
 	DATABASE_URL="$(CI_DATABASE_URL)" sh database/verify-migrations.sh
+	DATABASE_URL="$(CI_DATABASE_URL)" cargo test -p taxonomy-api -- --ignored --test-threads=1
 	cd ingestion && uv sync --locked
 	cd ingestion && DATABASE_URL="$(CI_DATABASE_URL)" uv run --locked python -m unittest discover -s tests -p 'test_load_postgres.py' -v
-	DATABASE_URL="$(CI_DATABASE_URL)" cargo test -p taxonomy-api -- --ignored --test-threads=1
