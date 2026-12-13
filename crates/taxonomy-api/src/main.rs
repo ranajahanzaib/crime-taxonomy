@@ -189,6 +189,46 @@ struct GraphStatisticsResponse {
 }
 
 #[derive(Deserialize)]
+struct GraphQuery {
+    system_id: Option<String>,
+    release_id: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+#[derive(Serialize)]
+struct GraphNode {
+    id: String,
+    system_id: String,
+    release_id: String,
+    code: String,
+    label: String,
+    description: Option<String>,
+    active: Option<bool>,
+}
+
+#[derive(Serialize)]
+struct GraphEdge {
+    source_id: String,
+    target_id: String,
+    relationship_type: String,
+    kind: &'static str,
+    release_id: Option<String>,
+    lifecycle: Option<String>,
+}
+
+#[derive(Serialize)]
+struct GraphPage {
+    nodes: Vec<GraphNode>,
+    edges: Vec<GraphEdge>,
+    limit: i64,
+    offset: i64,
+    has_more: bool,
+    next_offset: Option<i64>,
+    semantics: &'static str,
+}
+
+#[derive(Deserialize)]
 struct ClassificationQuery {
     system_id: Option<String>,
     release_id: Option<String>,
@@ -1466,6 +1506,110 @@ async fn graph_health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
         .into_response()
 }
 
+async fn graph(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<GraphQuery>,
+) -> impl IntoResponse {
+    let Some(pool) = &state.database else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"database_unavailable"})),
+        )
+            .into_response();
+    };
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let rows = match sqlx::query(
+        "SELECT c.id, c.system_id, v.release_id, c.external_code, v.label, v.description, v.active \
+         FROM classification_concepts c \
+         JOIN classification_versions v ON v.concept_id = c.id \
+         WHERE ($1::text IS NULL OR c.system_id = $1) \
+           AND ($2::text IS NULL OR v.release_id = $2) \
+         ORDER BY c.id, v.release_id LIMIT $3 OFFSET $4",
+    )
+    .bind(&query.system_id)
+    .bind(&query.release_id)
+    .bind(limit + 1)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+    let has_more = rows.len() > limit as usize;
+    let nodes: Vec<_> = rows
+        .into_iter()
+        .take(limit as usize)
+        .map(|row| GraphNode {
+            id: row.get("id"),
+            system_id: row.get("system_id"),
+            release_id: row.get("release_id"),
+            code: row.get("external_code"),
+            label: row.get("label"),
+            description: row.get("description"),
+            active: row.get("active"),
+        })
+        .collect();
+    let node_ids: Vec<String> = nodes.iter().map(|node| node.id.clone()).collect();
+    let hierarchy_rows = match sqlx::query(
+        "SELECT source_concept_id, target_concept_id, relationship_type, release_id \
+         FROM classification_relationships WHERE source_concept_id = ANY($1) AND target_concept_id = ANY($1) \
+           AND ($2::text IS NULL OR release_id = $2) \
+         ORDER BY release_id, source_concept_id, target_concept_id, relationship_type",
+    ).bind(&node_ids).bind(&query.release_id).fetch_all(pool).await {
+        Ok(rows) => rows,
+        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error":"database_query_failed"}))).into_response(),
+    };
+    let mapping_rows = match sqlx::query(
+        "SELECT source_concept_id, target_concept_id, relationship_type, lifecycle \
+         FROM crosswalk_mappings WHERE source_concept_id = ANY($1) AND target_concept_id = ANY($1) \
+         ORDER BY source_concept_id, target_concept_id, relationship_type",
+    )
+    .bind(&node_ids)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+    let mut edges: Vec<_> = hierarchy_rows
+        .into_iter()
+        .map(|row| GraphEdge {
+            source_id: row.get("source_concept_id"),
+            target_id: row.get("target_concept_id"),
+            relationship_type: row.get("relationship_type"),
+            kind: "hierarchy",
+            release_id: Some(row.get("release_id")),
+            lifecycle: None,
+        })
+        .collect();
+    edges.extend(mapping_rows.into_iter().map(|row| GraphEdge {
+        source_id: row.get("source_concept_id"),
+        target_id: row.get("target_concept_id"),
+        relationship_type: row.get("relationship_type"),
+        kind: "mapping",
+        release_id: None,
+        lifecycle: Some(row.get("lifecycle")),
+    }));
+    (StatusCode::OK, Json(GraphPage {
+        nodes, edges, limit, offset, has_more, next_offset: has_more.then(|| offset.saturating_add(limit)),
+        semantics: "Edges are returned only when both endpoint classifications are in this page. Hierarchy edges and cross-system mappings remain distinct; mappings do not imply equivalence unless their stored relationship type says exact_match.",
+    })).into_response()
+}
+
 async fn openapi() -> impl IntoResponse {
     (
         [(CONTENT_TYPE, "application/yaml; charset=utf-8")],
@@ -1529,6 +1673,7 @@ async fn main() {
         )
         .route("/api/v1/search", get(classifications))
         .route("/api/v1/graph/statistics", get(graph_health))
+        .route("/api/v1/graph", get(graph))
         .with_state(state)
         .layer(CompressionLayer::new())
         .layer(cors)
