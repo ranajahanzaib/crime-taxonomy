@@ -157,6 +157,90 @@ test("touch selection opens the mobile inspector as a bottom sheet", async ({
   }
 });
 
+test("tablet touch users can browse and inspect classifications from the list", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    viewport: { width: 768, height: 1024 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  try {
+    const page = await context.newPage();
+    await page.goto("/");
+    await expect(
+      page.getByRole("heading", { name: "The classification atlas" }),
+    ).toBeVisible();
+
+    await page
+      .getByRole("button", { name: "Browse classifications as a table" })
+      .tap();
+    const table = page.getByRole("table");
+    await expect(table).toBeVisible();
+    await table.getByRole("button", { name: /^Inspect IUCR 0110:/ }).tap();
+
+    const inspector = page.locator("#classification-inspector");
+    await expect(inspector).toHaveClass(/open/);
+    await expect(
+      inspector.getByText("Chicago IUCR classification", { exact: true }),
+    ).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+      )
+      .toBe(true);
+  } finally {
+    await context.close();
+  }
+});
+
+test("relationship types have visible line-pattern and text cues", async ({
+  page,
+}) => {
+  await page.goto("/");
+
+  const legend = page.locator(".graph-legend");
+  await expect(legend).toHaveAttribute(
+    "aria-label",
+    "Graph node and relationship legend",
+  );
+  await expect(legend).toContainText("Catalog family");
+  await expect(legend).toContainText("Observed in records");
+  await expect(legend.locator(".legend-line")).toHaveCSS(
+    "border-top-style",
+    "solid",
+  );
+  await expect(legend.locator(".legend-dash")).toHaveCSS(
+    "border-top-style",
+    "dashed",
+  );
+  await expect(
+    page.getByRole("checkbox", { name: "Catalog hierarchy" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: "Observed associations" }),
+  ).toBeVisible();
+});
+
+test("keyboard focus remains visible on standard interface controls", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.keyboard.press("Tab");
+
+  const focusedControl = page.locator(":focus-visible");
+  await expect(focusedControl).toHaveCount(1);
+  await expect
+    .poll(() =>
+      focusedControl.evaluate(
+        (element) => getComputedStyle(element).outlineWidth,
+      ),
+    )
+    .toBe("2px");
+});
+
 test("atlas table selection works with Enter and Space", async ({ page }) => {
   await page.goto("/");
   await page
@@ -924,7 +1008,7 @@ test("atlas remains usable across the planned viewport widths", async ({
     "Explore 434 IUCR codes",
   );
 
-  for (const width of [390, 768, 1024, 1440, 1920]) {
+  for (const width of [320, 390, 768, 1024, 1440, 1920]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(
       page.getByRole("heading", { name: "The classification atlas" }),

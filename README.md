@@ -206,6 +206,9 @@ pnpm --filter @crime-taxonomy/web build
 pnpm --filter @crime-taxonomy/web test:e2e
 ```
 
+The responsive and accessibility coverage for the atlas is summarized in the
+[atlas accessibility audit](docs/atlas-accessibility.md).
+
 To run the complete GitHub Actions validation sequence locally, including the
 browser benchmark and PostgreSQL migration/API checks, run `make ci`. It starts
 the local database with Docker Compose and installs Chromium when needed. See

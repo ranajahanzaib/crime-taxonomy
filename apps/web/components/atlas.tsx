@@ -1220,20 +1220,33 @@ export default function Atlas() {
               </table>
             </div>
           )}
-          <div className="graph-legend">
+          <div
+            className="graph-legend"
+            role="group"
+            aria-label="Graph node and relationship legend"
+          >
             <span className="legend-item">
-              <span className="swatch" style={{ background: "var(--lime)" }} />{" "}
+              <span
+                className="swatch"
+                style={{ background: "var(--lime)" }}
+                aria-hidden="true"
+              />{" "}
               IUCR code
             </span>
             <span className="legend-item">
-              <span className="swatch" style={{ background: "var(--cyan)" }} />{" "}
+              <span
+                className="swatch"
+                style={{ background: "var(--cyan)" }}
+                aria-hidden="true"
+              />{" "}
               Chicago FBI field
             </span>
             <span className="legend-item">
-              <span className="legend-line" /> Catalog family
+              <span className="legend-line" aria-hidden="true" /> Catalog family
             </span>
             <span className="legend-item">
-              <span className="legend-dash" /> Observed in records
+              <span className="legend-dash" aria-hidden="true" /> Observed in
+              records
             </span>
           </div>
           <div className="graph-tools">
