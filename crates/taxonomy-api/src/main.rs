@@ -189,6 +189,35 @@ struct GraphStatisticsResponse {
 }
 
 #[derive(Deserialize)]
+struct CrosswalkCoverageQuery {
+    source_system_id: String,
+    target_system_id: String,
+    source_release_id: Option<String>,
+    target_release_id: Option<String>,
+}
+
+#[derive(Serialize)]
+struct CoverageMetric {
+    covered_source_classifications: i64,
+    eligible_source_classifications: i64,
+    coverage: Option<f64>,
+}
+
+#[derive(Serialize)]
+struct CrosswalkCoverage {
+    source_system_id: String,
+    target_system_id: String,
+    source_release_id: Option<String>,
+    target_release_id: Option<String>,
+    eligible_source_classifications: i64,
+    observed: CoverageMetric,
+    candidate: CoverageMetric,
+    accepted: CoverageMetric,
+    documented: CoverageMetric,
+    semantics: &'static str,
+}
+
+#[derive(Deserialize)]
 struct GraphQuery {
     system_id: Option<String>,
     release_id: Option<String>,
@@ -1349,6 +1378,148 @@ fn hierarchy_node(
     }
 }
 
+fn coverage_metric(covered: i64, eligible: i64) -> CoverageMetric {
+    CoverageMetric {
+        covered_source_classifications: covered,
+        eligible_source_classifications: eligible,
+        coverage: (eligible > 0).then(|| covered as f64 / eligible as f64),
+    }
+}
+
+async fn crosswalk_coverage(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<CrosswalkCoverageQuery>,
+) -> impl IntoResponse {
+    let Some(pool) = &state.database else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"database_unavailable"})),
+        )
+            .into_response();
+    };
+    if query.source_system_id == query.target_system_id {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error":"source_and_target_systems_must_differ"})),
+        )
+            .into_response();
+    }
+
+    let validation = sqlx::query(
+        "SELECT \
+           EXISTS (SELECT 1 FROM classification_systems WHERE id=$1) AS source_system_exists, \
+           EXISTS (SELECT 1 FROM classification_systems WHERE id=$2) AS target_system_exists, \
+           ($3::text IS NULL OR EXISTS (SELECT 1 FROM taxonomy_releases WHERE id=$3 AND system_id=$1)) AS source_release_exists, \
+           ($4::text IS NULL OR EXISTS (SELECT 1 FROM taxonomy_releases WHERE id=$4 AND system_id=$2)) AS target_release_exists",
+    )
+    .bind(&query.source_system_id)
+    .bind(&query.target_system_id)
+    .bind(&query.source_release_id)
+    .bind(&query.target_release_id)
+    .fetch_one(pool)
+    .await;
+    let validation = match validation {
+        Ok(row) => row,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+    if !validation.get::<bool, _>("source_system_exists") {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error":"source_system_not_found"})),
+        )
+            .into_response();
+    }
+    if !validation.get::<bool, _>("target_system_exists") {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error":"target_system_not_found"})),
+        )
+            .into_response();
+    }
+    if !validation.get::<bool, _>("source_release_exists") {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error":"source_release_not_found"})),
+        )
+            .into_response();
+    }
+    if !validation.get::<bool, _>("target_release_exists") {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error":"target_release_not_found"})),
+        )
+            .into_response();
+    }
+
+    let counts = sqlx::query(
+        "WITH eligible_source AS ( \
+           SELECT c.id FROM classification_concepts c \
+           WHERE c.system_id=$1 AND EXISTS ( \
+             SELECT 1 FROM classification_versions v WHERE v.concept_id=c.id \
+               AND ($3::text IS NULL OR v.release_id=$3) \
+           ) \
+         ), eligible_target AS ( \
+           SELECT c.id FROM classification_concepts c \
+           WHERE c.system_id=$2 AND EXISTS ( \
+             SELECT 1 FROM classification_versions v WHERE v.concept_id=c.id \
+               AND ($4::text IS NULL OR v.release_id=$4) \
+           ) \
+         ), relevant_mappings AS ( \
+           SELECT DISTINCT m.source_concept_id, m.relationship_type, m.lifecycle, \
+             EXISTS (SELECT 1 FROM mapping_evidence e WHERE e.mapping_id=m.id \
+               AND e.evidence_type IN ('official_definition','official_crosswalk')) AS documented \
+           FROM crosswalk_mappings m \
+           JOIN eligible_source s ON s.id=m.source_concept_id \
+           JOIN eligible_target t ON t.id=m.target_concept_id \
+         ) \
+         SELECT (SELECT count(*)::bigint FROM eligible_source) AS eligible, \
+           count(DISTINCT source_concept_id) FILTER (WHERE relationship_type='observed_mapping')::bigint AS observed, \
+           count(DISTINCT source_concept_id) FILTER (WHERE lifecycle='candidate')::bigint AS candidate, \
+           count(DISTINCT source_concept_id) FILTER (WHERE lifecycle='accepted')::bigint AS accepted, \
+           count(DISTINCT source_concept_id) FILTER (WHERE documented)::bigint AS documented \
+         FROM relevant_mappings",
+    )
+    .bind(&query.source_system_id)
+    .bind(&query.target_system_id)
+    .bind(&query.source_release_id)
+    .bind(&query.target_release_id)
+    .fetch_one(pool)
+    .await;
+    let counts = match counts {
+        Ok(row) => row,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+    let eligible: i64 = counts.get("eligible");
+    (
+        StatusCode::OK,
+        Json(CrosswalkCoverage {
+            source_system_id: query.source_system_id,
+            target_system_id: query.target_system_id,
+            source_release_id: query.source_release_id,
+            target_release_id: query.target_release_id,
+            eligible_source_classifications: eligible,
+            observed: coverage_metric(counts.get("observed"), eligible),
+            candidate: coverage_metric(counts.get("candidate"), eligible),
+            accepted: coverage_metric(counts.get("accepted"), eligible),
+            documented: coverage_metric(counts.get("documented"), eligible),
+            semantics: "Each numerator counts distinct source classifications with a persisted mapping to the selected target system. Observed, candidate, accepted, and officially documented coverage are reported separately and do not imply one-to-one equivalence.",
+        }),
+    )
+        .into_response()
+}
+
 async fn graph_health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let Some(pool) = &state.database else {
         return (
@@ -1672,6 +1843,7 @@ async fn main() {
             get(classification_mapping_reviews),
         )
         .route("/api/v1/search", get(classifications))
+        .route("/api/v1/crosswalk/coverage", get(crosswalk_coverage))
         .route("/api/v1/graph/statistics", get(graph_health))
         .route("/api/v1/graph", get(graph))
         .with_state(state)
@@ -1692,10 +1864,10 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        AppState, HierarchyQuery, ObservationQuery, classification_evidence,
-        classification_hierarchy, classification_history, classification_mapping_reviews,
-        classification_mappings, classification_observations, graph_health, page, source_snapshots,
-        sources, system_releases,
+        AppState, CrosswalkCoverageQuery, HierarchyQuery, ObservationQuery,
+        classification_evidence, classification_hierarchy, classification_history,
+        classification_mapping_reviews, classification_mappings, classification_observations,
+        crosswalk_coverage, graph_health, page, source_snapshots, sources, system_releases,
     };
     use axum::{body::to_bytes, extract::State, http::StatusCode, response::IntoResponse};
     use petgraph::{algo::is_cyclic_directed, graph::DiGraph};
@@ -2399,6 +2571,311 @@ mod tests {
         let body = to_bytes(response.into_body(), 1024).await.unwrap();
         let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(payload["error"], "database_unavailable");
+    }
+
+    #[tokio::test]
+    async fn crosswalk_coverage_endpoint_reports_unconfigured_database() {
+        let response = crosswalk_coverage(
+            State(Arc::new(AppState { database: None })),
+            axum::extract::Query(CrosswalkCoverageQuery {
+                source_system_id: "source".to_string(),
+                target_system_id: "target".to_string(),
+                source_release_id: None,
+                target_release_id: None,
+            }),
+        )
+        .await
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["error"], "database_unavailable");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the migrated PostgreSQL service"]
+    async fn crosswalk_coverage_endpoint_reports_distinct_denominator_aware_metrics() {
+        let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+        let pool = PgPool::connect(&database_url).await.unwrap();
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+            .to_string();
+        let source_system_id = format!("api-test-coverage-source-{unique}");
+        let target_system_id = format!("api-test-coverage-target-{unique}");
+        let source_release_id = format!("api-test-coverage-source-release-{unique}");
+        let empty_source_release_id = format!("api-test-coverage-empty-source-{unique}");
+        let target_release_id = format!("api-test-coverage-target-release-{unique}");
+        let empty_target_release_id = format!("api-test-coverage-empty-target-{unique}");
+        let source_ids = [
+            format!("api-test-coverage-source-one-{unique}"),
+            format!("api-test-coverage-source-two-{unique}"),
+            format!("api-test-coverage-source-three-{unique}"),
+        ];
+        let target_ids = [
+            format!("api-test-coverage-target-one-{unique}"),
+            format!("api-test-coverage-target-two-{unique}"),
+        ];
+
+        for (id, name) in [
+            (&source_system_id, "Coverage test source"),
+            (&target_system_id, "Coverage test target"),
+        ] {
+            sqlx::query(
+                "INSERT INTO classification_systems (id, name, authority, namespace_note) \
+                 VALUES ($1, $2, 'API test', 'Temporary coverage fixture')",
+            )
+            .bind(id)
+            .bind(format!("{name} {unique}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        for (id, system_id, label) in [
+            (&source_release_id, &source_system_id, "Source release"),
+            (
+                &empty_source_release_id,
+                &source_system_id,
+                "Empty source release",
+            ),
+            (&target_release_id, &target_system_id, "Target release"),
+            (
+                &empty_target_release_id,
+                &target_system_id,
+                "Empty target release",
+            ),
+        ] {
+            sqlx::query(
+                "INSERT INTO taxonomy_releases (id, system_id, label, source_url, retrieved_at) \
+                 VALUES ($1, $2, $3, 'https://example.invalid/release', now())",
+            )
+            .bind(id)
+            .bind(system_id)
+            .bind(format!("{label} {unique}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        for (index, id) in source_ids.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO classification_concepts (id, system_id, external_code) \
+                 VALUES ($1, $2, $3)",
+            )
+            .bind(id)
+            .bind(&source_system_id)
+            .bind(format!("S{index}-{unique}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO classification_versions (concept_id, release_id, label, raw_record) \
+                 VALUES ($1, $2, $3, '{}'::jsonb)",
+            )
+            .bind(id)
+            .bind(&source_release_id)
+            .bind(format!("Source {index} {unique}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        for (index, id) in target_ids.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO classification_concepts (id, system_id, external_code) \
+                 VALUES ($1, $2, $3)",
+            )
+            .bind(id)
+            .bind(&target_system_id)
+            .bind(format!("T{index}-{unique}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO classification_versions (concept_id, release_id, label, raw_record) \
+                 VALUES ($1, $2, $3, '{}'::jsonb)",
+            )
+            .bind(id)
+            .bind(&target_release_id)
+            .bind(format!("Target {index} {unique}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        let observed_mapping: i64 = sqlx::query_scalar(
+            "INSERT INTO crosswalk_mappings \
+             (source_concept_id, target_concept_id, relationship_type, lifecycle) \
+             VALUES ($1, $2, 'observed_mapping', 'candidate') RETURNING id",
+        )
+        .bind(&source_ids[0])
+        .bind(&target_ids[0])
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        // A second candidate mapping for the same source must not inflate coverage.
+        sqlx::query(
+            "INSERT INTO crosswalk_mappings \
+             (source_concept_id, target_concept_id, relationship_type, lifecycle) \
+             VALUES ($1, $2, 'possible_mapping', 'candidate')",
+        )
+        .bind(&source_ids[0])
+        .bind(&target_ids[1])
+        .execute(&pool)
+        .await
+        .unwrap();
+        let accepted_mapping: i64 = sqlx::query_scalar(
+            "INSERT INTO crosswalk_mappings \
+             (source_concept_id, target_concept_id, relationship_type, lifecycle) \
+             VALUES ($1, $2, 'exact_match', 'accepted') RETURNING id",
+        )
+        .bind(&source_ids[1])
+        .bind(&target_ids[0])
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO mapping_evidence \
+             (mapping_id, evidence_type, evidence, retrieved_at) \
+             VALUES ($1, 'observed_records', '{}'::jsonb, now()), \
+                    ($2, 'official_crosswalk', '{}'::jsonb, now())",
+        )
+        .bind(observed_mapping)
+        .bind(accepted_mapping)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let state = State(Arc::new(AppState {
+            database: Some(pool.clone()),
+        }));
+        let populated = crosswalk_coverage(
+            state.clone(),
+            axum::extract::Query(CrosswalkCoverageQuery {
+                source_system_id: source_system_id.clone(),
+                target_system_id: target_system_id.clone(),
+                source_release_id: Some(source_release_id.clone()),
+                target_release_id: Some(target_release_id.clone()),
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(populated.status(), StatusCode::OK);
+        let body = to_bytes(populated.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["eligible_source_classifications"], 3);
+        for (category, expected_count) in [
+            ("observed", 1),
+            ("candidate", 1),
+            ("accepted", 1),
+            ("documented", 1),
+        ] {
+            assert_eq!(
+                payload[category]["covered_source_classifications"],
+                expected_count
+            );
+            assert_eq!(payload[category]["eligible_source_classifications"], 3);
+            assert_eq!(payload[category]["coverage"], serde_json::json!(1.0 / 3.0));
+        }
+        assert!(
+            payload["semantics"]
+                .as_str()
+                .unwrap()
+                .contains("do not imply one-to-one equivalence")
+        );
+
+        let empty = crosswalk_coverage(
+            state.clone(),
+            axum::extract::Query(CrosswalkCoverageQuery {
+                source_system_id: source_system_id.clone(),
+                target_system_id: target_system_id.clone(),
+                source_release_id: Some(source_release_id.clone()),
+                target_release_id: Some(empty_target_release_id.clone()),
+            }),
+        )
+        .await
+        .into_response();
+        let body = to_bytes(empty.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["eligible_source_classifications"], 3);
+        assert_eq!(payload["accepted"]["covered_source_classifications"], 0);
+        assert_eq!(payload["accepted"]["coverage"], 0.0);
+
+        let no_eligible_sources = crosswalk_coverage(
+            state.clone(),
+            axum::extract::Query(CrosswalkCoverageQuery {
+                source_system_id: source_system_id.clone(),
+                target_system_id: target_system_id.clone(),
+                source_release_id: Some(empty_source_release_id.clone()),
+                target_release_id: Some(target_release_id.clone()),
+            }),
+        )
+        .await
+        .into_response();
+        let body = to_bytes(no_eligible_sources.into_body(), 4096)
+            .await
+            .unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["eligible_source_classifications"], 0);
+        assert!(payload["accepted"]["coverage"].is_null());
+
+        let invalid = crosswalk_coverage(
+            state.clone(),
+            axum::extract::Query(CrosswalkCoverageQuery {
+                source_system_id: source_system_id.clone(),
+                target_system_id: source_system_id.clone(),
+                source_release_id: None,
+                target_release_id: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+
+        let unknown_release = crosswalk_coverage(
+            state,
+            axum::extract::Query(CrosswalkCoverageQuery {
+                source_system_id: source_system_id.clone(),
+                target_system_id: target_system_id.clone(),
+                source_release_id: Some(format!("unknown-{unique}")),
+                target_release_id: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(unknown_release.status(), StatusCode::NOT_FOUND);
+
+        let concept_ids = [source_ids.to_vec(), target_ids.to_vec()].concat();
+        sqlx::query("DELETE FROM crosswalk_mappings WHERE source_concept_id = ANY($1)")
+            .bind(&source_ids[..])
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM classification_versions WHERE concept_id = ANY($1)")
+            .bind(&concept_ids)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM classification_concepts WHERE id = ANY($1)")
+            .bind(&concept_ids)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM taxonomy_releases WHERE id = ANY($1)")
+            .bind(vec![
+                source_release_id.clone(),
+                empty_source_release_id.clone(),
+                target_release_id.clone(),
+                empty_target_release_id.clone(),
+            ])
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM classification_systems WHERE id = ANY($1)")
+            .bind(vec![source_system_id.clone(), target_system_id.clone()])
+            .execute(&pool)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
