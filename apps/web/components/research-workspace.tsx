@@ -148,6 +148,8 @@ export default function ResearchWorkspace({ path }: Props) {
       "source_sha256",
       "source_url",
       "retrieved_at",
+      "filter_query",
+      "row_count",
     ];
     const rows = filteredCatalog.map((entry) => [
       entry.iucr,
@@ -161,6 +163,8 @@ export default function ResearchWorkspace({ path }: Props) {
       source?.catalog_snapshot?.sha256,
       source?.catalog_snapshot?.source_url,
       manifest?.retrieved_at,
+      q.trim() || null,
+      filteredCatalog.length,
     ]);
     const csvCell = (value: unknown) =>
       `"${String(value ?? "").replace(/"/g, '""')}"`;
@@ -206,11 +210,63 @@ export default function ResearchWorkspace({ path }: Props) {
     rows: { iucr: string; fbi: string; count: number }[],
     name: string,
   ) => {
+    const catalogSource = manifest?.sources?.chicago_iucr_catalog;
+    const observationsSource = manifest?.sources?.chicago_crime_observations;
+    const columns = [
+      "iucr",
+      "primary_description",
+      "secondary_description",
+      "chicago_published_fbi_code",
+      "observed_records",
+      "relationship_type",
+      "evidence_type",
+      "relationship_semantics",
+      "catalog_dataset_id",
+      "catalog_snapshot_file",
+      "catalog_sha256",
+      "catalog_source_url",
+      "observations_dataset_id",
+      "observations_aggregation",
+      "observations_snapshot_file",
+      "observations_sha256",
+      "observations_source_url",
+      "filter_query",
+      "retrieved_at",
+    ];
+    const csvCell = (value: unknown) =>
+      `"${String(value ?? "").replace(/"/g, '""')}"`;
     const csv = [
-      "iucr,chicago_published_fbi_code,observed_records",
-      ...rows.map((r) => `${r.iucr},${r.fbi},${r.count}`),
-    ].join("\n");
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+      columns,
+      ...rows.map((row) => {
+        const classification = catalogByCode.get(row.iucr);
+        return [
+          row.iucr,
+          classification?.primary_description,
+          classification?.secondary_description,
+          row.fbi,
+          row.count,
+          "observed_association",
+          "observed_records",
+          "Chicago record co-occurrence; this does not establish semantic equivalence.",
+          catalogSource?.dataset_id,
+          catalogSource?.catalog_snapshot?.file,
+          catalogSource?.catalog_snapshot?.sha256,
+          catalogSource?.catalog_snapshot?.source_url,
+          observationsSource?.dataset_id,
+          observationsSource?.aggregation,
+          observationsSource?.source_snapshot?.file,
+          observationsSource?.source_snapshot?.sha256,
+          observationsSource?.source_snapshot?.source_url,
+          q.trim() || null,
+          manifest?.retrieved_at,
+        ];
+      }),
+    ]
+      .map((row) => row.map(csvCell).join(","))
+      .join("\r\n");
+    const url = URL.createObjectURL(
+      new Blob([csv], { type: "text/csv;charset=utf-8" }),
+    );
     const a = document.createElement("a");
     a.href = url;
     a.download = name;
@@ -294,6 +350,8 @@ export default function ResearchWorkspace({ path }: Props) {
       "source_sha256",
       "source_url",
       "retrieved_at",
+      "filter_query",
+      "row_limit",
     ];
     const rows = evidenceRows.map((observation) => {
       const classification = catalogByCode.get(observation.iucr);
@@ -312,6 +370,8 @@ export default function ResearchWorkspace({ path }: Props) {
         source?.source_snapshot?.sha256,
         source?.source_snapshot?.source_url,
         manifest?.retrieved_at,
+        q.trim() || null,
+        2500,
       ];
     });
     const csvCell = (value: unknown) =>

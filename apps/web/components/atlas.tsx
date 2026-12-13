@@ -35,6 +35,23 @@ type Observation = {
   year: number;
   records: number;
 };
+type ManifestSnapshot = {
+  sha256?: string;
+  source_url?: string;
+  file?: string;
+};
+type ManifestSource = {
+  dataset_id?: string;
+  catalog_snapshot?: ManifestSnapshot;
+  source_snapshot?: ManifestSnapshot;
+};
+type SourceManifest = {
+  retrieved_at?: string;
+  sources?: {
+    chicago_iucr_catalog?: ManifestSource;
+    chicago_crime_observations?: ManifestSource;
+  };
+};
 type Node = {
   id: string;
   kind: "family" | "iucr" | "chicago_fbi";
@@ -81,6 +98,9 @@ export default function Atlas() {
   const [catalog, setCatalog] = useState<IUCR[]>([]);
   const [observations, setObservations] = useState<Observation[]>([]);
   const [sourceDate, setSourceDate] = useState("");
+  const [sourceManifest, setSourceManifest] = useState<SourceManifest | null>(
+    null,
+  );
   const [selected, setSelected] = useState<Node | null>(null);
   const [query, setQuery] = useState("");
   const [familyFilter, setFamilyFilter] = useState("All families");
@@ -111,11 +131,14 @@ export default function Atlas() {
       fetch("/data/observations.json").then((r) => r.json()),
       fetch("/data/manifest.json").then((r) => r.json()),
     ])
-      .then(([codes, obs, manifest]) => {
-        setCatalog(codes);
-        setObservations(obs);
-        setSourceDate(manifest.retrieved_at);
-      })
+      .then(
+        ([codes, obs, manifest]: [IUCR[], Observation[], SourceManifest]) => {
+          setCatalog(codes);
+          setObservations(obs);
+          setSourceDate(manifest.retrieved_at ?? "");
+          setSourceManifest(manifest);
+        },
+      )
       .catch(() => {});
   }, []);
 
@@ -390,12 +413,34 @@ export default function Atlas() {
 
   function exportData() {
     const payload = {
+      export_type: "filtered_crime_taxonomy_graph",
+      schema_version: 1,
       generated_at: new Date().toISOString(),
-      provenance: "Chicago Data Portal; see data/manifest.json",
+      filters: {
+        query: query.trim() || null,
+        family: familyFilter === "All families" ? null : familyFilter,
+        active_only: activeOnly,
+        mapped_only: mappedOnly,
+        hierarchy_edges: showHierarchy,
+        observed_edges: showObserved,
+      },
+      provenance: {
+        retrieved_at: sourceDate || null,
+        manifest: sourceManifest,
+        relationship_semantics: {
+          hierarchy: "IUCR catalog primary-description membership.",
+          observed:
+            "Chicago record co-occurrence; this does not assert semantic equivalence.",
+        },
+      },
       nodes: displayed.nodes.map((n) => ({
         id: n.id,
         kind: n.kind,
         label: n.label,
+        code: n.kind === "iucr" || n.kind === "chicago_fbi" ? n.label : null,
+        primary_description: n.record?.primary_description ?? null,
+        secondary_description: n.record?.secondary_description ?? null,
+        active: n.record?.active ?? null,
       })),
       relationships: displayed.links.map((l) => ({
         ...l,
@@ -455,10 +500,25 @@ export default function Atlas() {
         "    </edge>",
       ].join("\n"),
     );
+    const catalogSource = sourceManifest?.sources?.chicago_iucr_catalog;
+    const observationsSource =
+      sourceManifest?.sources?.chicago_crime_observations;
     const graphMl = [
       '<?xml version="1.0" encoding="UTF-8"?>',
       '<graphml xmlns="http://graphml.graphdrawing.org/xmlns">',
       '  <key id="source_retrieved_at" for="graph" attr.name="source_retrieved_at" attr.type="string"/>',
+      '  <key id="catalog_dataset_id" for="graph" attr.name="catalog_dataset_id" attr.type="string"/>',
+      '  <key id="catalog_snapshot_sha256" for="graph" attr.name="catalog_snapshot_sha256" attr.type="string"/>',
+      '  <key id="catalog_source_url" for="graph" attr.name="catalog_source_url" attr.type="string"/>',
+      '  <key id="observations_dataset_id" for="graph" attr.name="observations_dataset_id" attr.type="string"/>',
+      '  <key id="observations_snapshot_sha256" for="graph" attr.name="observations_snapshot_sha256" attr.type="string"/>',
+      '  <key id="observations_source_url" for="graph" attr.name="observations_source_url" attr.type="string"/>',
+      '  <key id="filter_query" for="graph" attr.name="filter_query" attr.type="string"/>',
+      '  <key id="filter_family" for="graph" attr.name="filter_family" attr.type="string"/>',
+      '  <key id="filter_active_only" for="graph" attr.name="filter_active_only" attr.type="boolean"/>',
+      '  <key id="filter_mapped_only" for="graph" attr.name="filter_mapped_only" attr.type="boolean"/>',
+      '  <key id="filter_hierarchy_edges" for="graph" attr.name="filter_hierarchy_edges" attr.type="boolean"/>',
+      '  <key id="filter_observed_edges" for="graph" attr.name="filter_observed_edges" attr.type="boolean"/>',
       '  <key id="node_kind" for="node" attr.name="kind" attr.type="string"/>',
       '  <key id="node_label" for="node" attr.name="label" attr.type="string"/>',
       '  <key id="node_code" for="node" attr.name="code" attr.type="string"/>',
@@ -467,6 +527,18 @@ export default function Atlas() {
       '  <key id="relationship_semantics" for="edge" attr.name="semantics" attr.type="string"/>',
       '  <graph id="crime-taxonomy-atlas" edgedefault="undirected">',
       `    <data key="source_retrieved_at">${escapeXml(sourceDate)}</data>`,
+      `    <data key="catalog_dataset_id">${escapeXml(catalogSource?.dataset_id)}</data>`,
+      `    <data key="catalog_snapshot_sha256">${escapeXml(catalogSource?.catalog_snapshot?.sha256)}</data>`,
+      `    <data key="catalog_source_url">${escapeXml(catalogSource?.catalog_snapshot?.source_url)}</data>`,
+      `    <data key="observations_dataset_id">${escapeXml(observationsSource?.dataset_id)}</data>`,
+      `    <data key="observations_snapshot_sha256">${escapeXml(observationsSource?.source_snapshot?.sha256)}</data>`,
+      `    <data key="observations_source_url">${escapeXml(observationsSource?.source_snapshot?.source_url)}</data>`,
+      `    <data key="filter_query">${escapeXml(query.trim())}</data>`,
+      `    <data key="filter_family">${escapeXml(familyFilter === "All families" ? "" : familyFilter)}</data>`,
+      `    <data key="filter_active_only">${activeOnly}</data>`,
+      `    <data key="filter_mapped_only">${mappedOnly}</data>`,
+      `    <data key="filter_hierarchy_edges">${showHierarchy}</data>`,
+      `    <data key="filter_observed_edges">${showObserved}</data>`,
       ...graphNodes,
       ...graphEdges,
       "  </graph>",
@@ -495,7 +567,10 @@ export default function Atlas() {
     const title = document.createElementNS(namespace, "title");
     title.textContent = "Crime Taxonomy classification atlas";
     const description = document.createElementNS(namespace, "desc");
-    description.textContent = `Source snapshot retrieved ${sourceDate || "date unavailable"}. IUCR classifications are connected to Chicago-published FBI field values when they co-occur in records. Observed co-occurrence does not establish semantic equivalence.`;
+    const catalogSource = sourceManifest?.sources?.chicago_iucr_catalog;
+    const observationsSource =
+      sourceManifest?.sources?.chicago_crime_observations;
+    description.textContent = `Source snapshot retrieved ${sourceDate || "date unavailable"}. IUCR catalog ${catalogSource?.dataset_id ?? "dataset unavailable"} SHA-256 ${catalogSource?.catalog_snapshot?.sha256 ?? "unavailable"} (${catalogSource?.catalog_snapshot?.source_url ?? "source URL unavailable"}); grouped observations ${observationsSource?.dataset_id ?? "dataset unavailable"} SHA-256 ${observationsSource?.source_snapshot?.sha256 ?? "unavailable"} (${observationsSource?.source_snapshot?.source_url ?? "source URL unavailable"}). IUCR classifications are connected to Chicago-published FBI field values when they co-occur in records. Observed co-occurrence does not establish semantic equivalence.`;
     svg.prepend(description);
     svg.prepend(title);
 
@@ -545,7 +620,7 @@ export default function Atlas() {
     sourceNote.setAttribute("fill", "#b9c0c9");
     sourceNote.setAttribute("font-family", "Arial, sans-serif");
     sourceNote.setAttribute("font-size", "10");
-    sourceNote.textContent = `Source snapshot retrieved ${sourceDate || "date unavailable"}. Observed co-occurrence does not establish semantic equivalence.`;
+    sourceNote.textContent = `Snapshot retrieved ${sourceDate || "date unavailable"} · Chicago datasets c7ck-438e and ijzp-q8t2 · observed co-occurrence is not equivalence.`;
     svg.append(sourceNote);
 
     return svg;

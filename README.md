@@ -316,7 +316,7 @@ curl -s http://127.0.0.1:8080/api/v1/metadata | jq .
 
 PostgreSQL is the persistence target for versioned classifications, source snapshots, observations, mappings, evidence, reviews, and graph metadata. The current foundation migration defines these normalized tables and indexes. The Rust API connects to PostgreSQL when `DATABASE_URL` is configured; without it, health and metadata are available, while database-backed routes report that the database is unavailable. The checked-in JSON snapshots served by the static web application are produced by the Python ingestion pipeline and are not automatically loaded into PostgreSQL.
 
-The current API exposes health, readiness, metadata, systems, classification lookup/search, and empty-graph statistics. Most taxonomy traversal, crosswalk, evidence, analytical, comparison, and export endpoints described in the project plan are not implemented yet. Do not treat the API as a complete database-backed version of every atlas view.
+The current database-backed API exposes health/readiness and metadata, persisted systems and source snapshots, classification listing/search/detail, observations, history, hierarchy, mapping evidence, mappings and review records, graph pages, and graph statistics. Graph pages are bounded to 500 versioned classifications, can be filtered by system and release, and return stored hierarchy and mapping edges as distinct relationship kinds. An edge appears in a page only when both endpoint concepts are present in that page. The broader traversal, crosswalk analytics, comparison, layout, and export endpoints in the project plan are not all available through the API. The static atlas and research workspaces provide the documented client-side exports for the loaded source snapshots.
 
 The Changes route reports when no comparable release history is loaded. At present, the repository has no second authoritative, versioned IUCR source release suitable for a valid comparison, so the application does not claim classification changes or effective dates from retrieval snapshots. See the [source registry and research limits](#source-registry-and-research-limits) for details.
 
@@ -349,7 +349,7 @@ Generate reproducible CSV exports and a JSON snapshot bundle containing the norm
 make export
 ```
 
-The CSV files, `taxonomy_snapshot.json`, and their provenance manifest are written to `data/exports/`. The JSON bundle contains all five normalized datasets, the source manifest and checksums, plus relationship scope notes. The NIBRS export preserves each offense code as a string and includes its release, namespace, definition, and source URL.
+The CSV files, `taxonomy_snapshot.json`, and their provenance manifest are written to `data/exports/`. The JSON bundle contains all five normalized datasets, the source manifest and checksums, plus relationship scope notes. The atlas also exports its currently filtered graph as JSON, GraphML, SVG, or high-resolution PNG. Graph JSON includes the applied filters and full source manifest; the catalog, observation, and evidence workspace exports include their applicable query filters and source provenance. The NIBRS export preserves each offense code as a string and includes its release, namespace, definition, and source URL.
 The missing FBI-field export is a separate observation denominator, not a semantic crosswalk or evidence that a cross-system mapping is absent.
 
 ### Source registry and research limits
