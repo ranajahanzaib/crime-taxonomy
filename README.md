@@ -206,6 +206,11 @@ pnpm --filter @crime-taxonomy/web build
 pnpm --filter @crime-taxonomy/web test:e2e
 ```
 
+To run the complete GitHub Actions validation sequence locally, including the
+browser benchmark and PostgreSQL migration/API checks, run `make ci`. It starts
+the local database with Docker Compose and installs Chromium when needed. See
+[`CONTRIBUTING.md`](CONTRIBUTING.md) for the individual job targets.
+
 ### 3. Build & Run the Web Application
 
 Build the production bundles:
