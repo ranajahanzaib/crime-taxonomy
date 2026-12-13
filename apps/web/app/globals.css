@@ -167,7 +167,7 @@ button {
   border: 1px solid #363a44;
   border-radius: 3px;
   padding: 2px 4px;
-  color: #767d89;
+  color: #87909b;
 }
 .workspace {
   position: relative;
@@ -191,7 +191,7 @@ button {
 }
 .section-label {
   font-size: 9px;
-  color: #747c88;
+  color: #87909b;
   letter-spacing: 0.13em;
   text-transform: uppercase;
   margin: 0 0 12px;
@@ -252,7 +252,7 @@ button {
 .range-labels {
   display: flex;
   justify-content: space-between;
-  color: #717986;
+  color: #87909b;
   font-size: 9px;
   margin-top: 5px;
 }
