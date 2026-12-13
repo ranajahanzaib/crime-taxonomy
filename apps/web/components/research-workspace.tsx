@@ -147,9 +147,9 @@ export default function ResearchWorkspace({ path }: Props) {
       "source_snapshot_file",
       "source_sha256",
       "source_url",
+      "retrieved_at",
       "filter_query",
       "row_count",
-      "retrieved_at",
     ];
     const rows = filteredCatalog.map((entry) => [
       entry.iucr,
@@ -162,9 +162,9 @@ export default function ResearchWorkspace({ path }: Props) {
       source?.catalog_snapshot?.file,
       source?.catalog_snapshot?.sha256,
       source?.catalog_snapshot?.source_url,
+      manifest?.retrieved_at,
       q.trim() || null,
       filteredCatalog.length,
-      manifest?.retrieved_at,
     ]);
     const csvCell = (value: unknown) =>
       `"${String(value ?? "").replace(/"/g, '""')}"`;
@@ -349,9 +349,9 @@ export default function ResearchWorkspace({ path }: Props) {
       "source_snapshot_file",
       "source_sha256",
       "source_url",
+      "retrieved_at",
       "filter_query",
       "row_limit",
-      "retrieved_at",
     ];
     const rows = evidenceRows.map((observation) => {
       const classification = catalogByCode.get(observation.iucr);
@@ -369,9 +369,9 @@ export default function ResearchWorkspace({ path }: Props) {
         source?.source_snapshot?.file,
         source?.source_snapshot?.sha256,
         source?.source_snapshot?.source_url,
+        manifest?.retrieved_at,
         q.trim() || null,
         2500,
-        manifest?.retrieved_at,
       ];
     });
     const csvCell = (value: unknown) =>
