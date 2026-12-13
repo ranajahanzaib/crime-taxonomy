@@ -306,6 +306,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/crosswalk/coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Calculate persisted mapping coverage between two systems
+         * @description Counts distinct eligible source classifications with persisted observed, candidate, accepted, and officially documented mappings to the target system. Each ratio includes its numerator and denominator. Officially documented coverage requires official-definition or official-crosswalk evidence. Observed association does not establish semantic equivalence.
+         */
+        get: operations["getCrosswalkCoverage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/graph": {
         parameters: {
             query?: never;
@@ -652,6 +672,24 @@ export interface components {
             /** @constant */
             engine: "taxonomy-core";
             statistics: components["schemas"]["GraphStatistics"];
+        };
+        CoverageMetric: {
+            covered_source_classifications: number;
+            eligible_source_classifications: number;
+            /** @description Null when the eligible source population is empty. */
+            coverage: number | null;
+        };
+        CrosswalkCoverage: {
+            source_system_id: string;
+            target_system_id: string;
+            source_release_id: string | null;
+            target_release_id: string | null;
+            eligible_source_classifications: number;
+            observed: components["schemas"]["CoverageMetric"];
+            candidate: components["schemas"]["CoverageMetric"];
+            accepted: components["schemas"]["CoverageMetric"];
+            documented: components["schemas"]["CoverageMetric"];
+            semantics: string;
         };
         Error: {
             error: string;
@@ -1360,6 +1398,67 @@ export interface operations {
                 };
             };
             /** @description Classification was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getCrosswalkCoverage: {
+        parameters: {
+            query: {
+                source_system_id: string;
+                target_system_id: string;
+                source_release_id?: string;
+                target_release_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Distinct source classification coverage by persisted mapping status. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrosswalkCoverage"];
+                };
+            };
+            /** @description Source and target systems must differ. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A requested system or release was not found. */
             404: {
                 headers: {
                     [name: string]: unknown;

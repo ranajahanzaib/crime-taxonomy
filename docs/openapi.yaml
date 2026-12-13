@@ -5,9 +5,9 @@ info:
   description: >-
     Current Axum API surface for health, metadata, systems, sources,
     classification lookup/search, persisted history, hierarchy, mapping
-    evidence, crosswalk mappings, mapping reviews, paginated graph data, and
-    graph statistics. Classification namespaces remain distinct; observed
-    associations do not imply semantic equivalence.
+    evidence, crosswalk mappings, coverage, mapping reviews, paginated graph
+    data, and graph statistics. Classification namespaces remain distinct;
+    observed associations do not imply semantic equivalence.
 servers:
   - url: http://localhost:8080
 paths:
@@ -587,6 +587,60 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/crosswalk/coverage:
+    get:
+      operationId: getCrosswalkCoverage
+      summary: Calculate persisted mapping coverage between two systems
+      description: >-
+        Counts distinct eligible source classifications with persisted
+        observed, candidate, accepted, and officially documented mappings to
+        the target system. Each ratio includes its numerator and denominator.
+        Officially documented coverage requires official-definition or
+        official-crosswalk evidence. Observed association does not establish
+        semantic equivalence.
+      parameters:
+        - name: source_system_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: target_system_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: source_release_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: target_release_id
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        '200':
+          description: Distinct source classification coverage by persisted mapping status.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrosswalkCoverage' }
+        '400':
+          description: Source and target systems must differ.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: A requested system or release was not found.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /api/v1/graph:
     get:
       operationId: getGraphPage
@@ -1033,6 +1087,31 @@ components:
         engine: { type: string, const: taxonomy-core }
         statistics:
           $ref: '#/components/schemas/GraphStatistics'
+    CoverageMetric:
+      type: object
+      required: [covered_source_classifications, eligible_source_classifications, coverage]
+      properties:
+        covered_source_classifications: { type: integer, minimum: 0 }
+        eligible_source_classifications: { type: integer, minimum: 0 }
+        coverage:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 1
+          description: Null when the eligible source population is empty.
+    CrosswalkCoverage:
+      type: object
+      required: [source_system_id, target_system_id, source_release_id, target_release_id, eligible_source_classifications, observed, candidate, accepted, documented, semantics]
+      properties:
+        source_system_id: { type: string }
+        target_system_id: { type: string }
+        source_release_id: { type: [string, 'null'] }
+        target_release_id: { type: [string, 'null'] }
+        eligible_source_classifications: { type: integer, minimum: 0 }
+        observed: { $ref: '#/components/schemas/CoverageMetric' }
+        candidate: { $ref: '#/components/schemas/CoverageMetric' }
+        accepted: { $ref: '#/components/schemas/CoverageMetric' }
+        documented: { $ref: '#/components/schemas/CoverageMetric' }
+        semantics: { type: string }
     Error:
       type: object
       required: [error]
