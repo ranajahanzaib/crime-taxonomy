@@ -156,6 +156,16 @@ struct CrosswalkEvidencePage {
 }
 
 #[derive(Serialize)]
+struct EvidenceSearchPage {
+    items: Vec<ClassificationEvidenceItem>,
+    limit: i64,
+    offset: i64,
+    has_more: bool,
+    next_offset: Option<i64>,
+    semantics: &'static str,
+}
+
+#[derive(Serialize)]
 struct CrosswalkMappingPage {
     items: Vec<ClassificationMappingItem>,
     limit: i64,
@@ -310,6 +320,15 @@ struct CrosswalkMappingsQuery {
     target_system_id: Option<String>,
     relationship_type: Option<String>,
     lifecycle: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct EvidenceSearchQuery {
+    source_system_id: Option<String>,
+    target_system_id: Option<String>,
+    evidence_type: Option<String>,
     limit: Option<i64>,
     offset: Option<i64>,
 }
@@ -1583,6 +1602,104 @@ fn coverage_metric(covered: i64, eligible: i64) -> CoverageMetric {
     }
 }
 
+async fn evidence_search(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<EvidenceSearchQuery>,
+) -> impl IntoResponse {
+    let Some(pool) = &state.database else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"database_unavailable"})),
+        )
+            .into_response();
+    };
+    const EVIDENCE_TYPES: [&str; 5] = [
+        "official_definition",
+        "official_crosswalk",
+        "observed_records",
+        "expert_review",
+        "conflicting_definition",
+    ];
+    if params
+        .evidence_type
+        .as_deref()
+        .is_some_and(|value| !EVIDENCE_TYPES.contains(&value))
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error":"invalid_evidence_type"})),
+        )
+            .into_response();
+    }
+    let limit = params.limit.unwrap_or(50).clamp(1, 100);
+    let offset = params.offset.unwrap_or(0).max(0);
+    let rows = match sqlx::query(
+        "SELECT evidence_row.id, mapping.id AS mapping_id, \
+                mapping.source_concept_id, source.system_id AS source_system_id, \
+                mapping.target_concept_id, target.system_id AS target_system_id, \
+                mapping.relationship_type, mapping.lifecycle, evidence_row.evidence_type, \
+                evidence_row.source_snapshot_id, evidence_row.observation_count, evidence_row.evidence, \
+                to_char(evidence_row.retrieved_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS retrieved_at \
+         FROM mapping_evidence AS evidence_row \
+         JOIN crosswalk_mappings AS mapping ON mapping.id = evidence_row.mapping_id \
+         JOIN classification_concepts AS source ON source.id = mapping.source_concept_id \
+         JOIN classification_concepts AS target ON target.id = mapping.target_concept_id \
+         WHERE ($1::text IS NULL OR source.system_id = $1) \
+           AND ($2::text IS NULL OR target.system_id = $2) \
+           AND ($3::text IS NULL OR evidence_row.evidence_type = $3) \
+         ORDER BY evidence_row.retrieved_at DESC, evidence_row.id DESC \
+         LIMIT $4 OFFSET $5",
+    )
+    .bind(&params.source_system_id)
+    .bind(&params.target_system_id)
+    .bind(&params.evidence_type)
+    .bind(limit + 1)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+    let items = rows
+        .iter()
+        .map(|row| ClassificationEvidenceItem {
+            id: row.get("id"),
+            mapping_id: row.get("mapping_id"),
+            source_concept_id: row.get("source_concept_id"),
+            source_system_id: row.get("source_system_id"),
+            target_concept_id: row.get("target_concept_id"),
+            target_system_id: row.get("target_system_id"),
+            relationship_type: row.get("relationship_type"),
+            lifecycle: row.get("lifecycle"),
+            evidence_type: row.get("evidence_type"),
+            source_snapshot_id: row.get("source_snapshot_id"),
+            observation_count: row.get("observation_count"),
+            evidence: row.get("evidence"),
+            retrieved_at: row.get("retrieved_at"),
+        })
+        .collect();
+    let page = page(items, limit, offset);
+    (
+        StatusCode::OK,
+        Json(EvidenceSearchPage {
+            items: page.items,
+            limit: page.limit,
+            offset: page.offset,
+            has_more: page.has_more,
+            next_offset: page.next_offset,
+            semantics: "Only persisted evidence attached to crosswalk mappings is returned; evidence does not by itself establish equivalence.",
+        }),
+    )
+        .into_response()
+}
+
 async fn crosswalk_mappings(
     State(state): State<Arc<AppState>>,
     Query(params): Query<CrosswalkMappingsQuery>,
@@ -2256,6 +2373,7 @@ async fn main() {
             get(classification_mapping_reviews),
         )
         .route("/api/v1/search", get(classifications))
+        .route("/api/v1/evidence", get(evidence_search))
         .route("/api/v1/crosswalk", get(crosswalk_mappings))
         .route("/api/v1/crosswalk/{id}", get(crosswalk_mapping))
         .route(
@@ -2283,12 +2401,12 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        AppState, ChangesQuery, CrosswalkCoverageQuery, CrosswalkMappingsQuery, HierarchyQuery,
-        ObservationQuery, classification_evidence, classification_hierarchy,
-        classification_history, classification_mapping_reviews, classification_mappings,
-        classification_observations, crosswalk_coverage, crosswalk_mapping,
-        crosswalk_mapping_evidence, crosswalk_mappings, graph_health, page, source_snapshots,
-        sources, system_releases, taxonomy_changes,
+        AppState, ChangesQuery, CrosswalkCoverageQuery, CrosswalkMappingsQuery,
+        EvidenceSearchQuery, HierarchyQuery, ObservationQuery, classification_evidence,
+        classification_hierarchy, classification_history, classification_mapping_reviews,
+        classification_mappings, classification_observations, crosswalk_coverage,
+        crosswalk_mapping, crosswalk_mapping_evidence, crosswalk_mappings, evidence_search,
+        graph_health, page, source_snapshots, sources, system_releases, taxonomy_changes,
     };
     use axum::{body::to_bytes, extract::State, http::StatusCode, response::IntoResponse};
     use petgraph::{algo::is_cyclic_directed, graph::DiGraph};
@@ -3230,6 +3348,22 @@ mod tests {
         .await
         .into_response();
         assert_eq!(listing.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let evidence_search_response = evidence_search(
+            State(Arc::new(AppState { database: None })),
+            axum::extract::Query(EvidenceSearchQuery {
+                source_system_id: None,
+                target_system_id: None,
+                evidence_type: None,
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(
+            evidence_search_response.status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
     }
 
     #[tokio::test]
@@ -4584,6 +4718,76 @@ mod tests {
              VALUES ($1, 'observed_records', 3, '{\"n\":1}', now() - interval '2 days'), \
                     ($1, 'official_definition', NULL, '{\"n\":2}', now() - interval '1 day')",
         ).bind(mapping_id).execute(&pool).await.unwrap();
+        let evidence_page = evidence_search(
+            state.clone(),
+            axum::extract::Query(EvidenceSearchQuery {
+                source_system_id: Some("chicago-iucr".to_owned()),
+                target_system_id: Some("chicago-fbi-field".to_owned()),
+                evidence_type: None,
+                limit: Some(1),
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(evidence_page.status(), StatusCode::OK);
+        let body = to_bytes(evidence_page.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"].as_array().unwrap().len(), 1);
+        assert_eq!(payload["items"][0]["mapping_id"], mapping_id);
+        assert_eq!(payload["items"][0]["source_concept_id"], source_id);
+        assert_eq!(payload["items"][0]["target_system_id"], "chicago-fbi-field");
+        assert_eq!(payload["items"][0]["evidence_type"], "official_definition");
+        assert_eq!(payload["has_more"], true);
+        assert_eq!(payload["next_offset"], 1);
+
+        let filtered_evidence = evidence_search(
+            state.clone(),
+            axum::extract::Query(EvidenceSearchQuery {
+                source_system_id: None,
+                target_system_id: None,
+                evidence_type: Some("observed_records".to_owned()),
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        let body = to_bytes(filtered_evidence.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"].as_array().unwrap().len(), 1);
+        assert_eq!(payload["items"][0]["evidence_type"], "observed_records");
+
+        let empty_evidence = evidence_search(
+            state.clone(),
+            axum::extract::Query(EvidenceSearchQuery {
+                source_system_id: None,
+                target_system_id: None,
+                evidence_type: Some("expert_review".to_owned()),
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        let body = to_bytes(empty_evidence.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"], serde_json::json!([]));
+
+        let invalid_evidence_filter = evidence_search(
+            state.clone(),
+            axum::extract::Query(EvidenceSearchQuery {
+                source_system_id: None,
+                target_system_id: None,
+                evidence_type: Some("invalid".to_owned()),
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(invalid_evidence_filter.status(), StatusCode::BAD_REQUEST);
+
         let first_page = crosswalk_mapping_evidence(
             state.clone(),
             axum::extract::Path(mapping_id),
