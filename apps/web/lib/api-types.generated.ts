@@ -406,6 +406,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/crosswalk/flows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Aggregate persisted mappings into directed flows
+         * @description Counts stored mapping rows and recorded evidence separately for each source and target classification pair. Observed-record evidence is reported separately and does not imply semantic equivalence.
+         */
+        get: operations["getCrosswalkFlows"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/crosswalk/coverage": {
         parameters: {
             query?: never;
@@ -856,6 +876,30 @@ export interface components {
             next_offset: number | null;
             /** @constant */
             semantics: "Mappings are returned as persisted with their direction, relationship type, and lifecycle; no missing mappings are inferred.";
+        };
+        CrosswalkFlowItem: {
+            source_concept_id: string;
+            source_code: string;
+            source_label: string | null;
+            target_concept_id: string;
+            target_code: string;
+            target_label: string | null;
+            mapping_count: number;
+            accepted_mapping_count: number;
+            evidence_count: number;
+            observed_record_evidence_count: number;
+        };
+        CrosswalkFlowsPage: {
+            source_system_id: string;
+            target_system_id: string;
+            source_release_id: string | null;
+            target_release_id: string | null;
+            items: components["schemas"]["CrosswalkFlowItem"][];
+            limit: number;
+            offset: number;
+            has_more: boolean;
+            next_offset: number | null;
+            semantics: string;
         };
         CrosswalkCoverage: {
             source_system_id: string;
@@ -1848,6 +1892,69 @@ export interface operations {
                 };
             };
             /** @description Mapping was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getCrosswalkFlows: {
+        parameters: {
+            query: {
+                source_system_id: string;
+                target_system_id: string;
+                source_release_id?: string;
+                target_release_id?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A bounded page of directed source-to-target flows. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrosswalkFlowsPage"];
+                };
+            };
+            /** @description Source and target systems must differ. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A requested system or release was not found. */
             404: {
                 headers: {
                     [name: string]: unknown;
