@@ -25,6 +25,15 @@ BEGIN
   IF to_regclass('public.classification_versions_search_idx') IS NULL THEN
     RAISE EXCEPTION 'classification search index is missing';
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = '0002_transactional_ingestion') THEN
+    RAISE EXCEPTION 'transactional ingestion migration was not recorded';
+  END IF;
+  IF to_regclass('public.ingestion_quarantine') IS NULL THEN
+    RAISE EXCEPTION 'ingestion_quarantine table is missing';
+  END IF;
+  IF to_regclass('public.ingestion_runs_run_key_idx') IS NULL THEN
+    RAISE EXCEPTION 'ingestion run idempotency index is missing';
+  END IF;
 END
 $$;
 SQL

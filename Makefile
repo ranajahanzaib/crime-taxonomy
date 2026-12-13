@@ -5,7 +5,7 @@ export SDKROOT ?= /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
 PNPM ?= $(CURDIR)/bin/pnpm
 CI_DATABASE_URL ?= $(if $(DATABASE_URL),$(DATABASE_URL),postgres://crime_taxonomy:local_development_only@localhost:5432/crime_taxonomy)
 
-.PHONY: setup dev db-up db-migrate ingest refresh derive-analysis validate validate-sources build test lint format format-check export clean ci ci-python ci-rust ci-web ci-browser ci-database check-api-types typecheck
+.PHONY: setup dev db-up db-migrate db-import ingest refresh derive-analysis validate validate-sources build test lint format format-check export clean ci ci-python ci-rust ci-web ci-browser ci-database check-api-types typecheck
 
 setup:
 	cd ingestion && uv sync --locked
@@ -16,6 +16,10 @@ db-up:
 
 db-migrate:
 	set -a; . ./.env; set +a; sh database/migrate.sh
+
+db-import:
+	cd ingestion && uv run --locked python validate_sources.py
+	cd ingestion && uv run --locked python load_postgres.py
 
 ingest:
 	cd ingestion && uv run --locked python ingest.py
@@ -121,3 +125,5 @@ ci-browser:
 ci-database:
 	DATABASE_URL="$(CI_DATABASE_URL)" sh database/verify-migrations.sh
 	DATABASE_URL="$(CI_DATABASE_URL)" cargo test -p taxonomy-api -- --ignored --test-threads=1
+	cd ingestion && uv sync --locked
+	cd ingestion && DATABASE_URL="$(CI_DATABASE_URL)" uv run --locked python -m unittest discover -s tests -p 'test_load_postgres.py' -v
