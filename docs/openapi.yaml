@@ -644,6 +644,61 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/crosswalk:
+    get:
+      operationId: listCrosswalkMappings
+      summary: List persisted crosswalk mappings
+      description: Returns stored mapping directions and statuses without inferring missing mappings or semantic equivalence.
+      parameters:
+        - name: source_system_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: target_system_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: relationship_type
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [exact_match, close_match, related_match, observed_mapping, possible_mapping]
+        - name: lifecycle
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [candidate, reviewed, accepted, rejected]
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: A bounded, newest-first page of persisted mappings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrosswalkMappingPage' }
+        '400':
+          description: A relationship type or lifecycle filter is invalid.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /api/v1/crosswalk/{id}:
     get:
       operationId: getCrosswalkMapping
@@ -1285,6 +1340,22 @@ components:
         semantics:
           type: string
           const: Only persisted evidence attached to this mapping is returned; evidence does not by itself establish equivalence.
+    CrosswalkMappingPage:
+      type: object
+      required: [items, limit, offset, has_more, next_offset, semantics]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ClassificationMappingItem' }
+        limit: { type: integer }
+        offset: { type: integer }
+        has_more: { type: boolean }
+        next_offset:
+          type: [integer, 'null']
+          description: Offset to request for the next page, or null when this is the last page.
+        semantics:
+          type: string
+          const: Mappings are returned as persisted with their direction, relationship type, and lifecycle; no missing mappings are inferred.
     CrosswalkCoverage:
       type: object
       required: [source_system_id, target_system_id, source_release_id, target_release_id, eligible_source_classifications, observed, candidate, accepted, documented, semantics]

@@ -326,6 +326,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/crosswalk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List persisted crosswalk mappings
+         * @description Returns stored mapping directions and statuses without inferring missing mappings or semantic equivalence.
+         */
+        get: operations["listCrosswalkMappings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/crosswalk/{id}": {
         parameters: {
             query?: never;
@@ -796,6 +816,16 @@ export interface components {
             next_offset: number | null;
             /** @constant */
             semantics: "Only persisted evidence attached to this mapping is returned; evidence does not by itself establish equivalence.";
+        };
+        CrosswalkMappingPage: {
+            items: components["schemas"]["ClassificationMappingItem"][];
+            limit: number;
+            offset: number;
+            has_more: boolean;
+            /** @description Offset to request for the next page, or null when this is the last page. */
+            next_offset: number | null;
+            /** @constant */
+            semantics: "Mappings are returned as persisted with their direction, relationship type, and lifecycle; no missing mappings are inferred.";
         };
         CrosswalkCoverage: {
             source_system_id: string;
@@ -1581,6 +1611,60 @@ export interface operations {
             };
             /** @description Classification was not found. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listCrosswalkMappings: {
+        parameters: {
+            query?: {
+                source_system_id?: string;
+                target_system_id?: string;
+                relationship_type?: "exact_match" | "close_match" | "related_match" | "observed_mapping" | "possible_mapping";
+                lifecycle?: "candidate" | "reviewed" | "accepted" | "rejected";
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A bounded, newest-first page of persisted mappings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrosswalkMappingPage"];
+                };
+            };
+            /** @description A relationship type or lifecycle filter is invalid. */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
