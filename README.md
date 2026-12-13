@@ -350,13 +350,20 @@ make derive-analysis
 Snapshot checksums and retrieval metadata are tracked in `data/manifests/latest.json`.
 
 To publish the checked-in snapshot into PostgreSQL, start the database, apply
-the schema migrations, and import the normalized files:
+the schema migrations, fetch the raw source artifacts in a new checkout, and
+import the normalized files:
 
 ```sh
 make db-up
 DATABASE_URL=postgres://crime_taxonomy:local_development_only@localhost:5432/crime_taxonomy sh database/migrate.sh
+make refresh derive-analysis
 make db-import DATABASE_URL=postgres://crime_taxonomy:local_development_only@localhost:5432/crime_taxonomy
 ```
+
+The raw source artifacts referenced by the manifest are kept under the ignored
+`data/raw/` directory and are not included in Git checkouts. `make refresh`
+downloads those artifacts and regenerates the normalized snapshots before the
+database import verifies their checksums.
 
 The importer verifies every source file against the manifest before writing.
 It records a content-derived ingestion run, source snapshots, versioned
