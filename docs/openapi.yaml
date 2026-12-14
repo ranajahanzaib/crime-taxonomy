@@ -1080,6 +1080,66 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+  /api/v1/crosswalk/ambiguities:
+    get:
+      operationId: listCrosswalkAmbiguities
+      summary: List source classifications with multiple persisted targets
+      description: >-
+        Lists source classifications that have more than one distinct target
+        among persisted non-rejected mappings for the selected system pair.
+        Rejected mappings are excluded. This describes stored alternatives
+        and does not by itself establish semantic uncertainty or error.
+      parameters:
+        - name: source_system_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: target_system_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: source_release_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: target_release_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: Clamped to 1 through 100; defaults to 50.
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: offset
+          in: query
+          description: Negative values are treated as zero.
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: A bounded page of ambiguous source classifications and target options.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrosswalkAmbiguitiesPage' }
+        '400':
+          description: Source and target systems must differ.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: A requested system or release was not found.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /api/v1/crosswalk/coverage:
     get:
       operationId: getCrosswalkCoverage
@@ -1826,6 +1886,53 @@ components:
         items:
           type: array
           items: { $ref: '#/components/schemas/CrosswalkFlowItem' }
+        limit: { type: integer }
+        offset: { type: integer }
+        has_more: { type: boolean }
+        next_offset: { type: [integer, 'null'] }
+        semantics: { type: string }
+    CrosswalkAmbiguityMapping:
+      type: object
+      required: [relationship_type, lifecycle]
+      properties:
+        relationship_type:
+          type: string
+          enum: [exact_match, close_match, related_match, observed_mapping, possible_mapping]
+        lifecycle:
+          type: string
+          enum: [candidate, reviewed, accepted]
+    CrosswalkAmbiguityTarget:
+      type: object
+      required: [concept_id, code, label, mappings]
+      properties:
+        concept_id: { type: string }
+        code: { type: string }
+        label: { type: [string, 'null'] }
+        mappings:
+          type: array
+          items: { $ref: '#/components/schemas/CrosswalkAmbiguityMapping' }
+    CrosswalkAmbiguitySource:
+      type: object
+      required: [concept_id, code, label, target_count, targets]
+      properties:
+        concept_id: { type: string }
+        code: { type: string }
+        label: { type: [string, 'null'] }
+        target_count: { type: integer, minimum: 2 }
+        targets:
+          type: array
+          items: { $ref: '#/components/schemas/CrosswalkAmbiguityTarget' }
+    CrosswalkAmbiguitiesPage:
+      type: object
+      required: [source_system_id, target_system_id, source_release_id, target_release_id, items, limit, offset, has_more, next_offset, semantics]
+      properties:
+        source_system_id: { type: string }
+        target_system_id: { type: string }
+        source_release_id: { type: [string, 'null'] }
+        target_release_id: { type: [string, 'null'] }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/CrosswalkAmbiguitySource' }
         limit: { type: integer }
         offset: { type: integer }
         has_more: { type: boolean }

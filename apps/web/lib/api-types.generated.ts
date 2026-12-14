@@ -506,6 +506,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/crosswalk/ambiguities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List source classifications with multiple persisted targets
+         * @description Lists source classifications that have more than one distinct target among persisted non-rejected mappings for the selected system pair. Rejected mappings are excluded. This describes stored alternatives and does not by itself establish semantic uncertainty or error.
+         */
+        get: operations["listCrosswalkAmbiguities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/crosswalk/coverage": {
         parameters: {
             query?: never;
@@ -1060,6 +1080,37 @@ export interface components {
             source_release_id: string | null;
             target_release_id: string | null;
             items: components["schemas"]["CrosswalkFlowItem"][];
+            limit: number;
+            offset: number;
+            has_more: boolean;
+            next_offset: number | null;
+            semantics: string;
+        };
+        CrosswalkAmbiguityMapping: {
+            /** @enum {string} */
+            relationship_type: "exact_match" | "close_match" | "related_match" | "observed_mapping" | "possible_mapping";
+            /** @enum {string} */
+            lifecycle: "candidate" | "reviewed" | "accepted";
+        };
+        CrosswalkAmbiguityTarget: {
+            concept_id: string;
+            code: string;
+            label: string | null;
+            mappings: components["schemas"]["CrosswalkAmbiguityMapping"][];
+        };
+        CrosswalkAmbiguitySource: {
+            concept_id: string;
+            code: string;
+            label: string | null;
+            target_count: number;
+            targets: components["schemas"]["CrosswalkAmbiguityTarget"][];
+        };
+        CrosswalkAmbiguitiesPage: {
+            source_system_id: string;
+            target_system_id: string;
+            source_release_id: string | null;
+            target_release_id: string | null;
+            items: components["schemas"]["CrosswalkAmbiguitySource"][];
             limit: number;
             offset: number;
             has_more: boolean;
@@ -2349,6 +2400,71 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CrosswalkFlowsPage"];
+                };
+            };
+            /** @description Source and target systems must differ. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A requested system or release was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listCrosswalkAmbiguities: {
+        parameters: {
+            query: {
+                source_system_id: string;
+                target_system_id: string;
+                source_release_id?: string;
+                target_release_id?: string;
+                /** @description Clamped to 1 through 100; defaults to 50. */
+                limit?: number;
+                /** @description Negative values are treated as zero. */
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A bounded page of ambiguous source classifications and target options. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrosswalkAmbiguitiesPage"];
                 };
             };
             /** @description Source and target systems must differ. */
