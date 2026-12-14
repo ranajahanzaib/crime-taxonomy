@@ -1134,6 +1134,49 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+  /api/v1/taxonomy/tree:
+    get:
+      operationId: getTaxonomyTree
+      summary: List a taxonomy release as a paginated hierarchy
+      description: >-
+        Returns versioned classifications from one release and persisted
+        hierarchy edges incident to nodes on the requested page. Edges may
+        reference a node on another page. Crosswalk mappings and inferred
+        relationships are excluded.
+      parameters:
+        - name: release_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: Clamped to 1 through 500; defaults to 100.
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: offset
+          in: query
+          description: Negative values are treated as zero.
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: A page of release classifications and incident hierarchy edges.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaxonomyTreePage' }
+        '404':
+          description: The requested release was not found.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /api/v1/graph:
     get:
       operationId: getGraphPage
@@ -1660,6 +1703,23 @@ components:
         kind: { type: string, enum: [hierarchy, mapping] }
         release_id: { type: [string, 'null'] }
         lifecycle: { type: [string, 'null'] }
+    TaxonomyTreePage:
+      type: object
+      required: [system_id, release_id, nodes, edges, limit, offset, has_more, next_offset, semantics]
+      properties:
+        system_id: { type: string }
+        release_id: { type: string }
+        nodes:
+          type: array
+          items: { $ref: '#/components/schemas/GraphNode' }
+        edges:
+          type: array
+          items: { $ref: '#/components/schemas/GraphEdge' }
+        limit: { type: integer }
+        offset: { type: integer }
+        has_more: { type: boolean }
+        next_offset: { type: [integer, 'null'] }
+        semantics: { type: string }
     GraphPage:
       type: object
       required: [nodes, edges, limit, offset, has_more, next_offset, semantics]
