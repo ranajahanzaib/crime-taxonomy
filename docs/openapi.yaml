@@ -5,6 +5,7 @@ info:
   description: >-
     Current Axum API surface for health, metadata, systems, sources,
     classification lookup/search, persisted history, global taxonomy changes,
+    release pair comparisons,
     hierarchy, mapping evidence, crosswalk mappings, coverage, mapping reviews,
     paginated graph data, and graph statistics. Classification namespaces
     remain distinct; observed associations do not imply semantic equivalence.
@@ -341,6 +342,58 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/releases/compare:
+    get:
+      operationId: compareReleaseChanges
+      summary: Compare persisted changes between two releases
+      description: >-
+        Returns only taxonomy_changes records for the exact release pair,
+        with a summary by change type and bounded pagination. Releases must
+        belong to the same system and must differ. No changes are inferred
+        from retrieval timestamps or release snapshots.
+      parameters:
+        - name: from_release_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: to_release_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: Clamped to 1 through 100; defaults to 50.
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: offset
+          in: query
+          description: Negative values are treated as zero.
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Summary and page of recorded changes for the release pair.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseComparisonPage' }
+        '400':
+          description: Releases are identical or belong to different systems.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: One or both releases were not found.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /api/v1/changes:
     get:
       operationId: listTaxonomyChanges
@@ -1242,6 +1295,32 @@ components:
         system_id: { type: [string, 'null'] }
         to_release_id: { type: [string, 'null'] }
         change_type: { type: [string, 'null'] }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/TaxonomyChangeItem' }
+        limit: { type: integer }
+        offset: { type: integer }
+        has_more: { type: boolean }
+        next_offset: { type: [integer, 'null'] }
+        semantics: { type: string }
+    ReleaseChangeSummary:
+      type: object
+      required: [total, added, removed, label_changed, status_changed, definition_changed]
+      properties:
+        total: { type: integer, format: int64 }
+        added: { type: integer, format: int64 }
+        removed: { type: integer, format: int64 }
+        label_changed: { type: integer, format: int64 }
+        status_changed: { type: integer, format: int64 }
+        definition_changed: { type: integer, format: int64 }
+    ReleaseComparisonPage:
+      type: object
+      required: [system_id, from_release_id, to_release_id, summary, items, limit, offset, has_more, next_offset, semantics]
+      properties:
+        system_id: { type: string }
+        from_release_id: { type: string }
+        to_release_id: { type: string }
+        summary: { $ref: '#/components/schemas/ReleaseChangeSummary' }
         items:
           type: array
           items: { $ref: '#/components/schemas/TaxonomyChangeItem' }
