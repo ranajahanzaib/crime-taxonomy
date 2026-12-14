@@ -266,6 +266,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/classifications/{id}/neighbors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List direct persisted classification neighbors
+         * @description Returns incident hierarchy edges from the selected release and crosswalk mappings with their stored direction. Results are one hop only, and mappings do not imply equivalence.
+         */
+        get: operations["listClassificationNeighbors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/classifications/{id}/evidence": {
         parameters: {
             query?: never;
@@ -683,6 +703,34 @@ export interface components {
             next_offset: number | null;
             /** @constant */
             semantics: "Only persisted hierarchy relationships in the requested release are traversed; hierarchy does not imply cross-system equivalence.";
+        };
+        ClassificationNeighborItem: {
+            source_concept_id: string;
+            target_concept_id: string;
+            /** @enum {string} */
+            relationship_type: "belongs_to" | "broader_than" | "narrower_than" | "exact_match" | "close_match" | "related_match" | "observed_mapping" | "possible_mapping";
+            /** @enum {string} */
+            kind: "hierarchy" | "mapping";
+            edge_release_id: string | null;
+            /** @enum {string|null} */
+            lifecycle: "candidate" | "reviewed" | "accepted" | "rejected" | null;
+            neighbor_id: string;
+            neighbor_system_id: string;
+            neighbor_code: string;
+            neighbor_release_id: string | null;
+            neighbor_label: string | null;
+        };
+        ClassificationNeighborsPage: {
+            classification_id: string;
+            release_id: string;
+            /** @enum {string} */
+            direction: "incoming" | "outgoing" | "both";
+            items: components["schemas"]["ClassificationNeighborItem"][];
+            limit: number;
+            offset: number;
+            has_more: boolean;
+            next_offset: number | null;
+            semantics: string;
         };
         ClassificationEvidenceItem: {
             /** Format: int64 */
@@ -1513,6 +1561,70 @@ export interface operations {
                 };
             };
             /** @description Direction must be ancestors or descendants. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Classification was not found in the requested release. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listClassificationNeighbors: {
+        parameters: {
+            query: {
+                release_id: string;
+                /** @description Filter by stored incoming or outgoing direction relative to the selected classification. */
+                direction?: "incoming" | "outgoing" | "both";
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A bounded page of direct persisted edges; isolated classifications return an empty page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassificationNeighborsPage"];
+                };
+            };
+            /** @description Direction must be incoming, outgoing, or both. */
             400: {
                 headers: {
                     [name: string]: unknown;
