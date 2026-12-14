@@ -206,6 +206,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/releases/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Compare persisted changes between two releases
+         * @description Returns only taxonomy_changes records for the exact release pair, with a summary by change type and bounded pagination. Releases must belong to the same system and must differ. No changes are inferred from retrieval timestamps or release snapshots.
+         */
+        get: operations["compareReleaseChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/changes": {
         parameters: {
             query?: never;
@@ -672,6 +692,32 @@ export interface components {
             system_id: string | null;
             to_release_id: string | null;
             change_type: string | null;
+            items: components["schemas"]["TaxonomyChangeItem"][];
+            limit: number;
+            offset: number;
+            has_more: boolean;
+            next_offset: number | null;
+            semantics: string;
+        };
+        ReleaseChangeSummary: {
+            /** Format: int64 */
+            total: number;
+            /** Format: int64 */
+            added: number;
+            /** Format: int64 */
+            removed: number;
+            /** Format: int64 */
+            label_changed: number;
+            /** Format: int64 */
+            status_changed: number;
+            /** Format: int64 */
+            definition_changed: number;
+        };
+        ReleaseComparisonPage: {
+            system_id: string;
+            from_release_id: string;
+            to_release_id: string;
+            summary: components["schemas"]["ReleaseChangeSummary"];
             items: components["schemas"]["TaxonomyChangeItem"][];
             limit: number;
             offset: number;
@@ -1384,6 +1430,69 @@ export interface operations {
                 };
             };
             /** @description Classification was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    compareReleaseChanges: {
+        parameters: {
+            query: {
+                from_release_id: string;
+                to_release_id: string;
+                /** @description Clamped to 1 through 100; defaults to 50. */
+                limit?: number;
+                /** @description Negative values are treated as zero. */
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Summary and page of recorded changes for the release pair. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseComparisonPage"];
+                };
+            };
+            /** @description Releases are identical or belong to different systems. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description One or both releases were not found. */
             404: {
                 headers: {
                     [name: string]: unknown;
