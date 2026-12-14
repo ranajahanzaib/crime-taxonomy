@@ -266,6 +266,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/classifications/{id}/ancestors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List ancestors of a classification in a release
+         * @description Traverses persisted hierarchy relationships toward parent classifications within the requested release. Hierarchy does not imply cross-system equivalence.
+         */
+        get: operations["getClassificationAncestors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/classifications/{id}/descendants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List descendants of a classification in a release
+         * @description Traverses persisted hierarchy relationships toward child classifications within the requested release. Hierarchy does not imply cross-system equivalence.
+         */
+        get: operations["getClassificationDescendants"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/classifications/{id}/hierarchy": {
         parameters: {
             query?: never;
@@ -1611,6 +1651,120 @@ export interface operations {
                 };
             };
             /** @description Classification was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getClassificationAncestors: {
+        parameters: {
+            query: {
+                release_id: string;
+                /** @description Clamped to 1 through 8; defaults to 4. */
+                max_depth?: number;
+                /** @description Clamped to 1 through 100; defaults to 50. */
+                limit?: number;
+                /** @description Negative values are treated as zero. */
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated ancestors; no ancestors returns an empty page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassificationHierarchyPage"];
+                };
+            };
+            /** @description Classification was not found in the requested release. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getClassificationDescendants: {
+        parameters: {
+            query: {
+                release_id: string;
+                /** @description Clamped to 1 through 8; defaults to 4. */
+                max_depth?: number;
+                /** @description Clamped to 1 through 100; defaults to 50. */
+                limit?: number;
+                /** @description Negative values are treated as zero. */
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated descendants; no descendants returns an empty page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassificationHierarchyPage"];
+                };
+            };
+            /** @description Classification was not found in the requested release. */
             404: {
                 headers: {
                     [name: string]: unknown;

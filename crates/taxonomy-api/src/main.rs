@@ -1533,6 +1533,28 @@ async fn classification_hierarchy(
         .into_response()
 }
 
+async fn classification_ancestors(
+    State(state): State<Arc<AppState>>,
+    Path(classification_id): Path<String>,
+    Query(mut params): Query<HierarchyQuery>,
+) -> impl IntoResponse {
+    params.direction = Some("ancestors".to_owned());
+    classification_hierarchy(State(state), Path(classification_id), Query(params))
+        .await
+        .into_response()
+}
+
+async fn classification_descendants(
+    State(state): State<Arc<AppState>>,
+    Path(classification_id): Path<String>,
+    Query(mut params): Query<HierarchyQuery>,
+) -> impl IntoResponse {
+    params.direction = Some("descendants".to_owned());
+    classification_hierarchy(State(state), Path(classification_id), Query(params))
+        .await
+        .into_response()
+}
+
 async fn classification_neighbors(
     State(state): State<Arc<AppState>>,
     Path(classification_id): Path<String>,
@@ -2900,6 +2922,14 @@ async fn main() {
             get(classification_hierarchy),
         )
         .route(
+            "/api/v1/classifications/{id}/ancestors",
+            get(classification_ancestors),
+        )
+        .route(
+            "/api/v1/classifications/{id}/descendants",
+            get(classification_descendants),
+        )
+        .route(
             "/api/v1/classifications/{id}/neighbors",
             get(classification_neighbors),
         )
@@ -2947,12 +2977,13 @@ mod tests {
     use super::{
         AppState, ChangesQuery, ClassificationNeighborsQuery, CrosswalkCoverageQuery,
         CrosswalkFlowsQuery, CrosswalkMappingsQuery, EvidenceSearchQuery, HierarchyQuery,
-        ObservationQuery, ReleaseComparisonQuery, classification_evidence,
-        classification_hierarchy, classification_history, classification_mapping_reviews,
-        classification_mappings, classification_neighbors, classification_observations,
-        crosswalk_coverage, crosswalk_flows, crosswalk_mapping, crosswalk_mapping_evidence,
-        crosswalk_mappings, evidence_search, graph_health, page, release_comparison,
-        source_snapshots, sources, system_releases, taxonomy_changes,
+        ObservationQuery, ReleaseComparisonQuery, classification_ancestors,
+        classification_descendants, classification_evidence, classification_hierarchy,
+        classification_history, classification_mapping_reviews, classification_mappings,
+        classification_neighbors, classification_observations, crosswalk_coverage, crosswalk_flows,
+        crosswalk_mapping, crosswalk_mapping_evidence, crosswalk_mappings, evidence_search,
+        graph_health, page, release_comparison, source_snapshots, sources, system_releases,
+        taxonomy_changes,
     };
     use axum::{body::to_bytes, extract::State, http::StatusCode, response::IntoResponse};
     use petgraph::{algo::is_cyclic_directed, graph::DiGraph};
@@ -3980,6 +4011,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn classification_ancestors_endpoint_reports_unconfigured_database() {
+        let response = classification_ancestors(
+            State(Arc::new(AppState { database: None })),
+            axum::extract::Path("iucr-test".to_string()),
+            axum::extract::Query(HierarchyQuery {
+                release_id: "release-test".to_string(),
+                direction: None,
+                max_depth: None,
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["error"], "database_unavailable");
+    }
+
+    #[tokio::test]
+    async fn classification_descendants_endpoint_reports_unconfigured_database() {
+        let response = classification_descendants(
+            State(Arc::new(AppState { database: None })),
+            axum::extract::Path("iucr-test".to_string()),
+            axum::extract::Query(HierarchyQuery {
+                release_id: "release-test".to_string(),
+                direction: None,
+                max_depth: None,
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["error"], "database_unavailable");
+    }
+
+    #[tokio::test]
     async fn classification_neighbors_endpoint_reports_unconfigured_database() {
         let response = classification_neighbors(
             State(Arc::new(AppState { database: None })),
@@ -4943,12 +5018,12 @@ mod tests {
         let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(payload["items"], serde_json::json!([]));
 
-        let ancestors = classification_hierarchy(
+        let ancestors = classification_ancestors(
             state.clone(),
             axum::extract::Path(child_id.clone()),
             axum::extract::Query(HierarchyQuery {
                 release_id: release_id.clone(),
-                direction: None,
+                direction: Some("descendants".to_string()),
                 max_depth: Some(1),
                 limit: Some(10),
                 offset: None,
@@ -5006,12 +5081,12 @@ mod tests {
         assert_eq!(payload["has_more"], false);
         assert!(payload["next_offset"].is_null());
 
-        let descendants = classification_hierarchy(
+        let descendants = classification_descendants(
             state.clone(),
             axum::extract::Path(root_id.clone()),
             axum::extract::Query(HierarchyQuery {
                 release_id: release_id.clone(),
-                direction: Some("descendants".to_string()),
+                direction: Some("ancestors".to_string()),
                 max_depth: Some(8),
                 limit: Some(10),
                 offset: None,

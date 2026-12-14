@@ -496,6 +496,106 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/classifications/{id}/ancestors:
+    get:
+      operationId: getClassificationAncestors
+      summary: List ancestors of a classification in a release
+      description: >-
+        Traverses persisted hierarchy relationships toward parent
+        classifications within the requested release. Hierarchy does not
+        imply cross-system equivalence.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: release_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: max_depth
+          in: query
+          description: Clamped to 1 through 8; defaults to 4.
+          schema: { type: integer, minimum: 1, maximum: 8, default: 4 }
+        - name: limit
+          in: query
+          description: Clamped to 1 through 100; defaults to 50.
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: offset
+          in: query
+          description: Negative values are treated as zero.
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Paginated ancestors; no ancestors returns an empty page.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClassificationHierarchyPage' }
+        '404':
+          description: Classification was not found in the requested release.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /api/v1/classifications/{id}/descendants:
+    get:
+      operationId: getClassificationDescendants
+      summary: List descendants of a classification in a release
+      description: >-
+        Traverses persisted hierarchy relationships toward child
+        classifications within the requested release. Hierarchy does not
+        imply cross-system equivalence.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: release_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: max_depth
+          in: query
+          description: Clamped to 1 through 8; defaults to 4.
+          schema: { type: integer, minimum: 1, maximum: 8, default: 4 }
+        - name: limit
+          in: query
+          description: Clamped to 1 through 100; defaults to 50.
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: offset
+          in: query
+          description: Negative values are treated as zero.
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Paginated descendants; no descendants returns an empty page.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClassificationHierarchyPage' }
+        '404':
+          description: Classification was not found in the requested release.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /api/v1/classifications/{id}/hierarchy:
     get:
       operationId: getClassificationHierarchy
