@@ -818,6 +818,62 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+  /api/v1/crosswalk/flows:
+    get:
+      operationId: getCrosswalkFlows
+      summary: Aggregate persisted mappings into directed flows
+      description: Counts stored mapping rows and recorded evidence separately for each source and target classification pair. Observed-record evidence is reported separately and does not imply semantic equivalence.
+      parameters:
+        - name: source_system_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: target_system_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: source_release_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: target_release_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: A bounded page of directed source-to-target flows.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrosswalkFlowsPage' }
+        '400':
+          description: Source and target systems must differ.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: A requested system or release was not found.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /api/v1/crosswalk/coverage:
     get:
       operationId: getCrosswalkCoverage
@@ -1421,6 +1477,36 @@ components:
         semantics:
           type: string
           const: Mappings are returned as persisted with their direction, relationship type, and lifecycle; no missing mappings are inferred.
+    CrosswalkFlowItem:
+      type: object
+      required: [source_concept_id, source_code, source_label, target_concept_id, target_code, target_label, mapping_count, accepted_mapping_count, evidence_count, observed_record_evidence_count]
+      properties:
+        source_concept_id: { type: string }
+        source_code: { type: string }
+        source_label: { type: [string, 'null'] }
+        target_concept_id: { type: string }
+        target_code: { type: string }
+        target_label: { type: [string, 'null'] }
+        mapping_count: { type: integer, minimum: 1 }
+        accepted_mapping_count: { type: integer, minimum: 0 }
+        evidence_count: { type: integer, minimum: 0 }
+        observed_record_evidence_count: { type: integer, minimum: 0 }
+    CrosswalkFlowsPage:
+      type: object
+      required: [source_system_id, target_system_id, source_release_id, target_release_id, items, limit, offset, has_more, next_offset, semantics]
+      properties:
+        source_system_id: { type: string }
+        target_system_id: { type: string }
+        source_release_id: { type: [string, 'null'] }
+        target_release_id: { type: [string, 'null'] }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/CrosswalkFlowItem' }
+        limit: { type: integer }
+        offset: { type: integer }
+        has_more: { type: boolean }
+        next_offset: { type: [integer, 'null'] }
+        semantics: { type: string }
     CrosswalkCoverage:
       type: object
       required: [source_system_id, target_system_id, source_release_id, target_release_id, eligible_source_classifications, observed, candidate, accepted, documented, semantics]
