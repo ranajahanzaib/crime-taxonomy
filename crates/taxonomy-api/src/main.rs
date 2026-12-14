@@ -495,6 +495,42 @@ struct ClassificationHierarchyPage {
     semantics: &'static str,
 }
 
+#[derive(Deserialize)]
+struct ClassificationNeighborsQuery {
+    release_id: String,
+    direction: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+#[derive(Serialize)]
+struct ClassificationNeighborItem {
+    source_concept_id: String,
+    target_concept_id: String,
+    relationship_type: String,
+    kind: String,
+    edge_release_id: Option<String>,
+    lifecycle: Option<String>,
+    neighbor_id: String,
+    neighbor_system_id: String,
+    neighbor_code: String,
+    neighbor_release_id: Option<String>,
+    neighbor_label: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ClassificationNeighborsPage {
+    classification_id: String,
+    release_id: String,
+    direction: String,
+    items: Vec<ClassificationNeighborItem>,
+    limit: i64,
+    offset: i64,
+    has_more: bool,
+    next_offset: Option<i64>,
+    semantics: &'static str,
+}
+
 fn page<T>(mut items: Vec<T>, limit: i64, offset: i64) -> Page<T> {
     let has_more = items.len() > limit as usize;
     items.truncate(limit as usize);
@@ -1313,6 +1349,154 @@ async fn classification_hierarchy(
             has_more: page.has_more,
             next_offset: page.next_offset,
             semantics: "Only persisted hierarchy relationships in the requested release are traversed; hierarchy does not imply cross-system equivalence.",
+        }),
+    )
+        .into_response()
+}
+
+async fn classification_neighbors(
+    State(state): State<Arc<AppState>>,
+    Path(classification_id): Path<String>,
+    Query(params): Query<ClassificationNeighborsQuery>,
+) -> impl IntoResponse {
+    let direction = params.direction.as_deref().unwrap_or("both");
+    if !matches!(direction, "incoming" | "outgoing" | "both") {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error":"invalid_neighbor_direction"})),
+        )
+            .into_response();
+    }
+    let Some(pool) = &state.database else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"database_unavailable"})),
+        )
+            .into_response();
+    };
+    match sqlx::query_scalar::<_, i32>(
+        "SELECT 1 FROM classification_concepts AS concept \
+         JOIN classification_versions AS version ON version.concept_id = concept.id \
+         JOIN taxonomy_releases AS release ON release.id = version.release_id \
+         WHERE concept.id = $1 AND version.release_id = $2 \
+           AND concept.system_id = release.system_id",
+    )
+    .bind(&classification_id)
+    .bind(&params.release_id)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({"error":"classification_release_not_found"})),
+            )
+                .into_response();
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    }
+    let limit = params.limit.unwrap_or(50).clamp(1, 100);
+    let offset = params.offset.unwrap_or(0).max(0);
+    let rows = match sqlx::query(
+        "WITH edges AS (\
+           SELECT relationship.source_concept_id, relationship.target_concept_id, \
+                  relationship.relationship_type, 'hierarchy'::text AS kind, \
+                  relationship.release_id AS edge_release_id, NULL::text AS lifecycle \
+           FROM classification_relationships AS relationship \
+           JOIN classification_concepts AS source ON source.id = relationship.source_concept_id \
+           JOIN classification_concepts AS target ON target.id = relationship.target_concept_id \
+           JOIN classification_versions AS source_version \
+             ON source_version.concept_id = source.id AND source_version.release_id = relationship.release_id \
+           JOIN classification_versions AS target_version \
+             ON target_version.concept_id = target.id AND target_version.release_id = relationship.release_id \
+           WHERE relationship.release_id = $2 \
+             AND relationship.relationship_type IN ('belongs_to', 'broader_than', 'narrower_than') \
+             AND source.system_id = target.system_id \
+             AND ((($3 = 'both' OR $3 = 'outgoing') AND relationship.source_concept_id = $1) \
+               OR (($3 = 'both' OR $3 = 'incoming') AND relationship.target_concept_id = $1)) \
+           UNION ALL \
+           SELECT mapping.source_concept_id, mapping.target_concept_id, \
+                  mapping.relationship_type, 'mapping'::text AS kind, \
+                  NULL::text AS edge_release_id, mapping.lifecycle \
+           FROM crosswalk_mappings AS mapping \
+           WHERE ((($3 = 'both' OR $3 = 'outgoing') AND mapping.source_concept_id = $1) \
+               OR (($3 = 'both' OR $3 = 'incoming') AND mapping.target_concept_id = $1))\
+         ) \
+         SELECT edges.source_concept_id, edges.target_concept_id, edges.relationship_type, \
+                edges.kind, edges.edge_release_id, edges.lifecycle, neighbor.id AS neighbor_id, \
+                neighbor.system_id AS neighbor_system_id, neighbor.external_code AS neighbor_code, \
+                latest.release_id AS neighbor_release_id, latest.label AS neighbor_label \
+         FROM edges \
+         JOIN classification_concepts AS neighbor \
+           ON neighbor.id = CASE WHEN edges.source_concept_id = $1 \
+                                 THEN edges.target_concept_id ELSE edges.source_concept_id END \
+         LEFT JOIN LATERAL (\
+           SELECT version.release_id, version.label \
+           FROM classification_versions AS version \
+           JOIN taxonomy_releases AS release ON release.id = version.release_id \
+           WHERE version.concept_id = neighbor.id \
+           ORDER BY CASE WHEN edges.edge_release_id IS NOT NULL \
+                               AND version.release_id = edges.edge_release_id THEN 0 ELSE 1 END, \
+                    release.retrieved_at DESC, version.release_id DESC \
+           LIMIT 1 \
+         ) AS latest ON true \
+         ORDER BY neighbor.external_code, edges.kind, edges.relationship_type, \
+                  edges.source_concept_id, edges.target_concept_id, edges.edge_release_id \
+         LIMIT $4 OFFSET $5",
+    )
+    .bind(&classification_id)
+    .bind(&params.release_id)
+    .bind(direction)
+    .bind(limit + 1)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+    let items = rows
+        .iter()
+        .map(|row| ClassificationNeighborItem {
+            source_concept_id: row.get("source_concept_id"),
+            target_concept_id: row.get("target_concept_id"),
+            relationship_type: row.get("relationship_type"),
+            kind: row.get("kind"),
+            edge_release_id: row.get("edge_release_id"),
+            lifecycle: row.get("lifecycle"),
+            neighbor_id: row.get("neighbor_id"),
+            neighbor_system_id: row.get("neighbor_system_id"),
+            neighbor_code: row.get("neighbor_code"),
+            neighbor_release_id: row.get("neighbor_release_id"),
+            neighbor_label: row.get("neighbor_label"),
+        })
+        .collect();
+    let page = page(items, limit, offset);
+    (
+        StatusCode::OK,
+        Json(ClassificationNeighborsPage {
+            classification_id,
+            release_id: params.release_id,
+            direction: direction.to_owned(),
+            items: page.items,
+            limit: page.limit,
+            offset: page.offset,
+            has_more: page.has_more,
+            next_offset: page.next_offset,
+            semantics: "Only direct persisted hierarchy edges from the requested release and persisted crosswalk mappings are returned. Edge direction is preserved; no transitive neighbors are inferred and mappings do not imply equivalence.",
         }),
     )
         .into_response()
@@ -2536,6 +2720,10 @@ async fn main() {
             get(classification_hierarchy),
         )
         .route(
+            "/api/v1/classifications/{id}/neighbors",
+            get(classification_neighbors),
+        )
+        .route(
             "/api/v1/classifications/{id}/evidence",
             get(classification_evidence),
         )
@@ -2577,13 +2765,13 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        AppState, ChangesQuery, CrosswalkCoverageQuery, CrosswalkFlowsQuery,
-        CrosswalkMappingsQuery, EvidenceSearchQuery, HierarchyQuery, ObservationQuery,
-        classification_evidence, classification_hierarchy, classification_history,
-        classification_mapping_reviews, classification_mappings, classification_observations,
-        crosswalk_coverage, crosswalk_flows, crosswalk_mapping, crosswalk_mapping_evidence,
-        crosswalk_mappings, evidence_search, graph_health, page, source_snapshots, sources,
-        system_releases, taxonomy_changes,
+        AppState, ChangesQuery, ClassificationNeighborsQuery, CrosswalkCoverageQuery,
+        CrosswalkFlowsQuery, CrosswalkMappingsQuery, EvidenceSearchQuery, HierarchyQuery,
+        ObservationQuery, classification_evidence, classification_hierarchy,
+        classification_history, classification_mapping_reviews, classification_mappings,
+        classification_neighbors, classification_observations, crosswalk_coverage, crosswalk_flows,
+        crosswalk_mapping, crosswalk_mapping_evidence, crosswalk_mappings, evidence_search,
+        graph_health, page, source_snapshots, sources, system_releases, taxonomy_changes,
     };
     use axum::{body::to_bytes, extract::State, http::StatusCode, response::IntoResponse};
     use petgraph::{algo::is_cyclic_directed, graph::DiGraph};
@@ -3468,6 +3656,26 @@ mod tests {
         .await
         .into_response();
 
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["error"], "database_unavailable");
+    }
+
+    #[tokio::test]
+    async fn classification_neighbors_endpoint_reports_unconfigured_database() {
+        let response = classification_neighbors(
+            State(Arc::new(AppState { database: None })),
+            axum::extract::Path("iucr-test".to_owned()),
+            axum::extract::Query(ClassificationNeighborsQuery {
+                release_id: "release-test".to_owned(),
+                direction: None,
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         let body = to_bytes(response.into_body(), 1024).await.unwrap();
         let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
@@ -5031,6 +5239,258 @@ mod tests {
         sqlx::query("DELETE FROM classification_concepts WHERE id IN ($1, $2)")
             .bind(&source_id)
             .bind(&target_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the migrated PostgreSQL service"]
+    async fn classification_neighbors_lists_direct_persisted_hierarchy_and_mapping_edges() {
+        let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+        let pool = PgPool::connect(&database_url).await.unwrap();
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+            .to_string();
+        let source_release = format!("api-test-neighbor-source-release-{unique}");
+        let target_release = format!("api-test-neighbor-target-release-{unique}");
+        for (id, system, label) in [
+            (&source_release, "chicago-iucr", "Neighbor source"),
+            (&target_release, "chicago-fbi-field", "Neighbor target"),
+        ] {
+            sqlx::query(
+                "INSERT INTO taxonomy_releases (id, system_id, label, source_url, retrieved_at) \
+                 VALUES ($1, $2, $3, 'https://example.test/release', now())",
+            )
+            .bind(id)
+            .bind(system)
+            .bind(format!("{label} {unique}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let seed_id = format!("api-test-neighbor-seed-{unique}");
+        let hierarchy_id = format!("api-test-neighbor-hierarchy-{unique}");
+        let mapping_id = format!("api-test-neighbor-mapping-{unique}");
+        let isolated_id = format!("api-test-neighbor-isolated-{unique}");
+        for (id, system, code) in [
+            (&seed_id, "chicago-iucr", "M-SEED"),
+            (&hierarchy_id, "chicago-iucr", "A-HIERARCHY"),
+            (&mapping_id, "chicago-fbi-field", "B-MAPPING"),
+            (&isolated_id, "chicago-iucr", "Z-ISOLATED"),
+        ] {
+            sqlx::query(
+                "INSERT INTO classification_concepts (id, system_id, external_code) VALUES ($1, $2, $3)",
+            )
+            .bind(id)
+            .bind(system)
+            .bind(format!("{code}{unique}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        for (concept, release, label) in [
+            (&seed_id, &source_release, "Seed"),
+            (&hierarchy_id, &source_release, "Hierarchy neighbor"),
+            (&mapping_id, &target_release, "Mapping neighbor"),
+            (&isolated_id, &source_release, "Isolated"),
+        ] {
+            sqlx::query(
+                "INSERT INTO classification_versions (concept_id, release_id, label, raw_record) \
+                 VALUES ($1, $2, $3, '{}'::jsonb)",
+            )
+            .bind(concept)
+            .bind(release)
+            .bind(format!("{label} {unique}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO classification_relationships \
+             (release_id, source_concept_id, target_concept_id, relationship_type) \
+             VALUES ($1, $2, $3, 'belongs_to')",
+        )
+        .bind(&source_release)
+        .bind(&seed_id)
+        .bind(&hierarchy_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mapping_row_id: i64 = sqlx::query_scalar(
+            "INSERT INTO crosswalk_mappings \
+             (source_concept_id, target_concept_id, relationship_type, lifecycle) \
+             VALUES ($1, $2, 'observed_mapping', 'reviewed') RETURNING id",
+        )
+        .bind(&mapping_id)
+        .bind(&seed_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let state = State(Arc::new(AppState {
+            database: Some(pool.clone()),
+        }));
+
+        let first_page = classification_neighbors(
+            state.clone(),
+            axum::extract::Path(seed_id.clone()),
+            axum::extract::Query(ClassificationNeighborsQuery {
+                release_id: source_release.clone(),
+                direction: None,
+                limit: Some(1),
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(first_page.status(), StatusCode::OK);
+        let body = to_bytes(first_page.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"].as_array().unwrap().len(), 1);
+        assert_eq!(payload["items"][0]["source_concept_id"], seed_id);
+        assert_eq!(payload["items"][0]["target_concept_id"], hierarchy_id);
+        assert_eq!(payload["items"][0]["neighbor_id"], hierarchy_id);
+        assert_eq!(payload["items"][0]["kind"], "hierarchy");
+        assert_eq!(payload["items"][0]["edge_release_id"], source_release);
+        assert_eq!(payload["has_more"], true);
+        assert_eq!(payload["next_offset"], 1);
+
+        let next_page = classification_neighbors(
+            state.clone(),
+            axum::extract::Path(seed_id.clone()),
+            axum::extract::Query(ClassificationNeighborsQuery {
+                release_id: source_release.clone(),
+                direction: Some("both".to_owned()),
+                limit: Some(1),
+                offset: Some(1),
+            }),
+        )
+        .await
+        .into_response();
+        let body = to_bytes(next_page.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"].as_array().unwrap().len(), 1);
+        assert_eq!(payload["items"][0]["kind"], "mapping");
+        assert_eq!(payload["items"][0]["neighbor_id"], mapping_id);
+        assert_eq!(payload["has_more"], false);
+        assert!(payload["next_offset"].is_null());
+
+        let incoming = classification_neighbors(
+            state.clone(),
+            axum::extract::Path(seed_id.clone()),
+            axum::extract::Query(ClassificationNeighborsQuery {
+                release_id: source_release.clone(),
+                direction: Some("incoming".to_owned()),
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        let body = to_bytes(incoming.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"].as_array().unwrap().len(), 1);
+        assert_eq!(payload["items"][0]["source_concept_id"], mapping_id);
+        assert_eq!(payload["items"][0]["target_concept_id"], seed_id);
+        assert_eq!(payload["items"][0]["neighbor_id"], mapping_id);
+        assert_eq!(payload["items"][0]["kind"], "mapping");
+        assert_eq!(payload["items"][0]["lifecycle"], "reviewed");
+        assert_eq!(payload["items"][0]["neighbor_release_id"], target_release);
+        assert_eq!(
+            payload["items"][0]["neighbor_label"],
+            format!("Mapping neighbor {unique}")
+        );
+
+        let outgoing = classification_neighbors(
+            state.clone(),
+            axum::extract::Path(seed_id.clone()),
+            axum::extract::Query(ClassificationNeighborsQuery {
+                release_id: source_release.clone(),
+                direction: Some("outgoing".to_owned()),
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        let body = to_bytes(outgoing.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"].as_array().unwrap().len(), 1);
+        assert_eq!(payload["items"][0]["kind"], "hierarchy");
+
+        let isolated = classification_neighbors(
+            state.clone(),
+            axum::extract::Path(isolated_id.clone()),
+            axum::extract::Query(ClassificationNeighborsQuery {
+                release_id: source_release.clone(),
+                direction: None,
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        let body = to_bytes(isolated.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"], serde_json::json!([]));
+
+        let invalid_direction = classification_neighbors(
+            state.clone(),
+            axum::extract::Path(seed_id.clone()),
+            axum::extract::Query(ClassificationNeighborsQuery {
+                release_id: source_release.clone(),
+                direction: Some("sideways".to_owned()),
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(invalid_direction.status(), StatusCode::BAD_REQUEST);
+
+        let missing_release = classification_neighbors(
+            state,
+            axum::extract::Path(seed_id.clone()),
+            axum::extract::Query(ClassificationNeighborsQuery {
+                release_id: target_release.clone(),
+                direction: None,
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(missing_release.status(), StatusCode::NOT_FOUND);
+
+        sqlx::query("DELETE FROM crosswalk_mappings WHERE id = $1")
+            .bind(mapping_row_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM classification_relationships WHERE release_id = $1")
+            .bind(&source_release)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM classification_versions WHERE concept_id = ANY($1)")
+            .bind(vec![
+                seed_id.clone(),
+                hierarchy_id.clone(),
+                mapping_id.clone(),
+                isolated_id.clone(),
+            ])
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM classification_concepts WHERE id = ANY($1)")
+            .bind(vec![seed_id, hierarchy_id, mapping_id, isolated_id])
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM taxonomy_releases WHERE id = ANY($1)")
+            .bind(vec![source_release, target_release])
             .execute(&pool)
             .await
             .unwrap();

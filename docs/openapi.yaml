@@ -506,6 +506,59 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/classifications/{id}/neighbors:
+    get:
+      operationId: listClassificationNeighbors
+      summary: List direct persisted classification neighbors
+      description: Returns incident hierarchy edges from the selected release and crosswalk mappings with their stored direction. Results are one hop only, and mappings do not imply equivalence.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: release_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: direction
+          in: query
+          description: Filter by stored incoming or outgoing direction relative to the selected classification.
+          required: false
+          schema: { type: string, enum: [incoming, outgoing, both], default: both }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: A bounded page of direct persisted edges; isolated classifications return an empty page.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClassificationNeighborsPage' }
+        '400':
+          description: Direction must be incoming, outgoing, or both.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: Classification was not found in the requested release.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /api/v1/classifications/{id}/evidence:
     get:
       operationId: listClassificationEvidence
@@ -1230,6 +1283,38 @@ components:
         semantics:
           type: string
           const: Only persisted hierarchy relationships in the requested release are traversed; hierarchy does not imply cross-system equivalence.
+    ClassificationNeighborItem:
+      type: object
+      required: [source_concept_id, target_concept_id, relationship_type, kind, edge_release_id, lifecycle, neighbor_id, neighbor_system_id, neighbor_code, neighbor_release_id, neighbor_label]
+      properties:
+        source_concept_id: { type: string }
+        target_concept_id: { type: string }
+        relationship_type:
+          type: string
+          enum: [belongs_to, broader_than, narrower_than, exact_match, close_match, related_match, observed_mapping, possible_mapping]
+        kind: { type: string, enum: [hierarchy, mapping] }
+        edge_release_id: { type: [string, 'null'] }
+        lifecycle: { type: [string, 'null'], enum: [candidate, reviewed, accepted, rejected] }
+        neighbor_id: { type: string }
+        neighbor_system_id: { type: string }
+        neighbor_code: { type: string }
+        neighbor_release_id: { type: [string, 'null'] }
+        neighbor_label: { type: [string, 'null'] }
+    ClassificationNeighborsPage:
+      type: object
+      required: [classification_id, release_id, direction, items, limit, offset, has_more, next_offset, semantics]
+      properties:
+        classification_id: { type: string }
+        release_id: { type: string }
+        direction: { type: string, enum: [incoming, outgoing, both] }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ClassificationNeighborItem' }
+        limit: { type: integer }
+        offset: { type: integer }
+        has_more: { type: boolean }
+        next_offset: { type: [integer, 'null'] }
+        semantics: { type: string }
     ClassificationEvidenceItem:
       type: object
       required: [id, mapping_id, source_concept_id, source_system_id, target_concept_id, target_system_id, relationship_type, lifecycle, evidence_type, source_snapshot_id, observation_count, evidence, retrieved_at]
