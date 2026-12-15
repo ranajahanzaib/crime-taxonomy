@@ -388,6 +388,15 @@ struct GraphQuery {
 }
 
 #[derive(Deserialize)]
+struct GraphLayoutQuery {
+    release_id: String,
+    layout_name: Option<String>,
+    layout_version: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+#[derive(Deserialize)]
 struct GraphPathQuery {
     release_id: String,
     source_id: String,
@@ -428,6 +437,29 @@ struct GraphEdge {
 struct GraphPage {
     nodes: Vec<GraphNode>,
     edges: Vec<GraphEdge>,
+    limit: i64,
+    offset: i64,
+    has_more: bool,
+    next_offset: Option<i64>,
+    semantics: &'static str,
+}
+
+#[derive(Serialize)]
+struct GraphLayoutItem {
+    id: i64,
+    release_id: String,
+    layout_name: String,
+    layout_version: String,
+    coordinates: serde_json::Value,
+    created_at: String,
+}
+
+#[derive(Serialize)]
+struct GraphLayoutsPage {
+    release_id: String,
+    layout_name: Option<String>,
+    layout_version: Option<String>,
+    items: Vec<GraphLayoutItem>,
     limit: i64,
     offset: i64,
     has_more: bool,
@@ -3530,6 +3562,96 @@ async fn graph(
     })).into_response()
 }
 
+async fn graph_layout(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<GraphLayoutQuery>,
+) -> impl IntoResponse {
+    let Some(pool) = &state.database else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"database_unavailable"})),
+        )
+            .into_response();
+    };
+    match sqlx::query_scalar::<_, i32>("SELECT 1 FROM taxonomy_releases WHERE id = $1")
+        .bind(&query.release_id)
+        .fetch_optional(pool)
+        .await
+    {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({"error":"release_not_found"})),
+            )
+                .into_response();
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    }
+    let limit = query.limit.unwrap_or(50).clamp(1, 100);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let rows = match sqlx::query(
+        "SELECT id, release_id, layout_name, layout_version, coordinates, \
+                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at \
+         FROM graph_layouts \
+         WHERE release_id = $1 \
+           AND ($2::text IS NULL OR layout_name = $2) \
+           AND ($3::text IS NULL OR layout_version = $3) \
+         ORDER BY layout_name, layout_version, id \
+         LIMIT $4 OFFSET $5",
+    )
+    .bind(&query.release_id)
+    .bind(&query.layout_name)
+    .bind(&query.layout_version)
+    .bind(limit + 1)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+    let items = rows
+        .iter()
+        .map(|row| GraphLayoutItem {
+            id: row.get("id"),
+            release_id: row.get("release_id"),
+            layout_name: row.get("layout_name"),
+            layout_version: row.get("layout_version"),
+            coordinates: row.get("coordinates"),
+            created_at: row.get("created_at"),
+        })
+        .collect();
+    let page = page(items, limit, offset);
+    (
+        StatusCode::OK,
+        Json(GraphLayoutsPage {
+            release_id: query.release_id,
+            layout_name: query.layout_name,
+            layout_version: query.layout_version,
+            items: page.items,
+            limit: page.limit,
+            offset: page.offset,
+            has_more: page.has_more,
+            next_offset: page.next_offset,
+            semantics: "Only persisted graph layout coordinates for the selected release are returned. Coordinates are passed through as stored; no layout is calculated by this endpoint.",
+        }),
+    )
+        .into_response()
+}
+
 async fn graph_path(
     State(state): State<Arc<AppState>>,
     Query(query): Query<GraphPathQuery>,
@@ -4029,6 +4151,7 @@ async fn main() {
         .route("/api/v1/crosswalk/coverage", get(crosswalk_coverage))
         .route("/api/v1/graph/statistics", get(graph_health))
         .route("/api/v1/graph", get(graph))
+        .route("/api/v1/graph/layout", get(graph_layout))
         .route("/api/v1/graph/path", get(graph_path))
         .route("/api/v1/taxonomy/tree", get(taxonomy_tree))
         .with_state(state)
@@ -4051,15 +4174,15 @@ mod tests {
     use super::{
         AppState, ChangesQuery, ClassificationComparisonQuery, ClassificationNeighborsQuery,
         CrosswalkAmbiguitiesQuery, CrosswalkCoverageQuery, CrosswalkFlowsQuery,
-        CrosswalkMappingsQuery, CrosswalkMatrixQuery, EvidenceSearchQuery, GraphPathQuery,
-        HierarchyQuery, ObservationQuery, ReleaseComparisonQuery, classification_ancestors,
-        classification_comparison, classification_descendants, classification_evidence,
-        classification_hierarchy, classification_history, classification_mapping_reviews,
-        classification_mappings, classification_neighbors, classification_observations,
-        crosswalk_ambiguities, crosswalk_coverage, crosswalk_flows, crosswalk_mapping,
-        crosswalk_mapping_evidence, crosswalk_mappings, crosswalk_matrix, evidence_search,
-        graph_health, graph_path, page, release_comparison, source_snapshots, sources,
-        system_releases, taxonomy_changes, taxonomy_tree,
+        CrosswalkMappingsQuery, CrosswalkMatrixQuery, EvidenceSearchQuery, GraphLayoutQuery,
+        GraphPathQuery, HierarchyQuery, ObservationQuery, ReleaseComparisonQuery,
+        classification_ancestors, classification_comparison, classification_descendants,
+        classification_evidence, classification_hierarchy, classification_history,
+        classification_mapping_reviews, classification_mappings, classification_neighbors,
+        classification_observations, crosswalk_ambiguities, crosswalk_coverage, crosswalk_flows,
+        crosswalk_mapping, crosswalk_mapping_evidence, crosswalk_mappings, crosswalk_matrix,
+        evidence_search, graph_health, graph_layout, graph_path, page, release_comparison,
+        source_snapshots, sources, system_releases, taxonomy_changes, taxonomy_tree,
     };
     use axum::{body::to_bytes, extract::State, http::StatusCode, response::IntoResponse};
     use petgraph::{algo::is_cyclic_directed, graph::DiGraph};
@@ -5039,6 +5162,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn graph_layout_endpoint_reports_unconfigured_database() {
+        let response = graph_layout(
+            State(Arc::new(AppState { database: None })),
+            axum::extract::Query(GraphLayoutQuery {
+                release_id: "release".to_owned(),
+                layout_name: None,
+                layout_version: None,
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["error"], "database_unavailable");
+    }
+
+    #[tokio::test]
     async fn graph_path_endpoint_reports_unconfigured_database() {
         let response = graph_path(
             State(Arc::new(AppState { database: None })),
@@ -5074,6 +5217,120 @@ mod tests {
         let body = to_bytes(response.into_body(), 1024).await.unwrap();
         let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(payload["error"], "database_unavailable");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the migrated PostgreSQL service"]
+    async fn graph_layout_endpoint_filters_paginates_and_returns_stored_coordinates() {
+        let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+        let pool = PgPool::connect(&database_url).await.unwrap();
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+            .to_string();
+        let release_id = format!("api-test-layout-release-{unique}");
+        let empty_release_id = format!("api-test-layout-empty-release-{unique}");
+        for id in [&release_id, &empty_release_id] {
+            sqlx::query("INSERT INTO taxonomy_releases (id, system_id, label, source_url, retrieved_at) VALUES ($1, 'chicago-iucr', $1, 'https://example.invalid/release', now())")
+                .bind(id).execute(&pool).await.unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO graph_layouts (release_id, layout_name, layout_version, coordinates) \
+             VALUES ($1, 'force', '1', '{\"nodes\":[{\"id\":\"a\",\"x\":1.5,\"y\":-2}]}'), \
+                    ($1, 'force', '2', '{\"nodes\":[{\"id\":\"a\",\"x\":3,\"y\":4}]}'), \
+                    ($1, 'radial', '1', '{\"nodes\":[{\"id\":\"b\",\"x\":5,\"y\":6}]}')",
+        )
+        .bind(&release_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let state = State(Arc::new(AppState {
+            database: Some(pool.clone()),
+        }));
+        let first = graph_layout(
+            state.clone(),
+            axum::extract::Query(GraphLayoutQuery {
+                release_id: release_id.clone(),
+                layout_name: None,
+                layout_version: None,
+                limit: Some(1),
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(first.status(), StatusCode::OK);
+        let body = to_bytes(first.into_body(), 4096).await.unwrap();
+        let first: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(first["items"].as_array().unwrap().len(), 1);
+        assert_eq!(first["items"][0]["layout_name"], "force");
+        assert_eq!(first["items"][0]["layout_version"], "1");
+        assert_eq!(first["items"][0]["coordinates"]["nodes"][0]["x"], 1.5);
+        assert_eq!(first["has_more"], true);
+        assert_eq!(first["next_offset"], 1);
+
+        let filtered = graph_layout(
+            state.clone(),
+            axum::extract::Query(GraphLayoutQuery {
+                release_id: release_id.clone(),
+                layout_name: Some("radial".to_owned()),
+                layout_version: Some("1".to_owned()),
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        let body = to_bytes(filtered.into_body(), 4096).await.unwrap();
+        let filtered: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(filtered["items"].as_array().unwrap().len(), 1);
+        assert_eq!(filtered["items"][0]["layout_name"], "radial");
+        assert_eq!(filtered["items"][0]["layout_version"], "1");
+        assert_eq!(filtered["items"][0]["coordinates"]["nodes"][0]["id"], "b");
+
+        let empty = graph_layout(
+            state.clone(),
+            axum::extract::Query(GraphLayoutQuery {
+                release_id: empty_release_id.clone(),
+                layout_name: None,
+                layout_version: None,
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        let body = to_bytes(empty.into_body(), 4096).await.unwrap();
+        let empty: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(empty["items"], serde_json::json!([]));
+
+        let missing = graph_layout(
+            state,
+            axum::extract::Query(GraphLayoutQuery {
+                release_id: "api-test-missing-release".to_owned(),
+                layout_name: None,
+                layout_version: None,
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+
+        sqlx::query("DELETE FROM graph_layouts WHERE release_id IN ($1, $2)")
+            .bind(&release_id)
+            .bind(&empty_release_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM taxonomy_releases WHERE id IN ($1, $2)")
+            .bind(&release_id)
+            .bind(&empty_release_id)
+            .execute(&pool)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

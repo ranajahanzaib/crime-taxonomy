@@ -643,6 +643,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/graph/layout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List persisted layouts for a release
+         * @description Returns stored coordinates without calculating or modifying a layout.
+         */
+        get: operations["getGraphLayouts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/graph/statistics": {
         parameters: {
             query?: never;
@@ -1085,6 +1105,27 @@ export interface components {
             offset: number;
             has_more: boolean;
             /** @description Offset to request for the next page, or null when this is the last page. */
+            next_offset: number | null;
+            semantics: string;
+        };
+        GraphLayoutItem: {
+            /** Format: int64 */
+            id: number;
+            release_id: string;
+            layout_name: string;
+            layout_version: string;
+            coordinates: unknown;
+            /** Format: date-time */
+            created_at: string;
+        };
+        GraphLayoutsPage: {
+            release_id: string;
+            layout_name: string | null;
+            layout_version: string | null;
+            items: components["schemas"]["GraphLayoutItem"][];
+            limit: number;
+            offset: number;
+            has_more: boolean;
             next_offset: number | null;
             semantics: string;
         };
@@ -2924,6 +2965,59 @@ export interface operations {
             };
             /** @description Traversal exceeded its configured node or edge scan bound. */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getGraphLayouts: {
+        parameters: {
+            query: {
+                release_id: string;
+                layout_name?: string;
+                layout_version?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A bounded page of persisted layouts; empty when no layout matches. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphLayoutsPage"];
+                };
+            };
+            /** @description The requested release was not found. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
