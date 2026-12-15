@@ -298,6 +298,53 @@ struct CrosswalkFlowsPage {
 }
 
 #[derive(Deserialize)]
+struct CrosswalkAmbiguitiesQuery {
+    source_system_id: String,
+    target_system_id: String,
+    source_release_id: Option<String>,
+    target_release_id: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+#[derive(Serialize)]
+struct CrosswalkAmbiguityMapping {
+    relationship_type: String,
+    lifecycle: String,
+}
+
+#[derive(Serialize)]
+struct CrosswalkAmbiguityTarget {
+    concept_id: String,
+    code: String,
+    label: Option<String>,
+    mappings: Vec<CrosswalkAmbiguityMapping>,
+}
+
+#[derive(Serialize)]
+struct CrosswalkAmbiguitySource {
+    concept_id: String,
+    code: String,
+    label: Option<String>,
+    target_count: i64,
+    targets: Vec<CrosswalkAmbiguityTarget>,
+}
+
+#[derive(Serialize)]
+struct CrosswalkAmbiguitiesPage {
+    source_system_id: String,
+    target_system_id: String,
+    source_release_id: Option<String>,
+    target_release_id: Option<String>,
+    items: Vec<CrosswalkAmbiguitySource>,
+    limit: i64,
+    offset: i64,
+    has_more: bool,
+    next_offset: Option<i64>,
+    semantics: &'static str,
+}
+
+#[derive(Deserialize)]
 struct GraphQuery {
     system_id: Option<String>,
     release_id: Option<String>,
@@ -2495,6 +2542,203 @@ async fn crosswalk_flows(
         .into_response()
 }
 
+async fn crosswalk_ambiguities(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<CrosswalkAmbiguitiesQuery>,
+) -> impl IntoResponse {
+    let Some(pool) = &state.database else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"database_unavailable"})),
+        )
+            .into_response();
+    };
+    if query.source_system_id == query.target_system_id {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error":"source_and_target_systems_must_differ"})),
+        )
+            .into_response();
+    }
+    let validation = sqlx::query(
+        "SELECT \
+           EXISTS (SELECT 1 FROM classification_systems WHERE id=$1) AS source_system_exists, \
+           EXISTS (SELECT 1 FROM classification_systems WHERE id=$2) AS target_system_exists, \
+           ($3::text IS NULL OR EXISTS (SELECT 1 FROM taxonomy_releases WHERE id=$3 AND system_id=$1)) AS source_release_exists, \
+           ($4::text IS NULL OR EXISTS (SELECT 1 FROM taxonomy_releases WHERE id=$4 AND system_id=$2)) AS target_release_exists",
+    )
+    .bind(&query.source_system_id)
+    .bind(&query.target_system_id)
+    .bind(&query.source_release_id)
+    .bind(&query.target_release_id)
+    .fetch_one(pool)
+    .await;
+    let validation = match validation {
+        Ok(row) => row,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+    for (field, error) in [
+        ("source_system_exists", "source_system_not_found"),
+        ("target_system_exists", "target_system_not_found"),
+        ("source_release_exists", "source_release_not_found"),
+        ("target_release_exists", "target_release_not_found"),
+    ] {
+        if !validation.get::<bool, _>(field) {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({"error":error})),
+            )
+                .into_response();
+        }
+    }
+    let limit = query.limit.unwrap_or(50).clamp(1, 100);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let rows = match sqlx::query(
+        "SELECT source.id AS source_concept_id, source.external_code AS source_code, \
+                (SELECT version.label FROM classification_versions AS version \
+                 JOIN taxonomy_releases AS release ON release.id = version.release_id \
+                 WHERE version.concept_id = source.id \
+                   AND ($3::text IS NULL OR version.release_id = $3) \
+                 ORDER BY release.retrieved_at DESC, version.release_id DESC LIMIT 1) AS source_label, \
+                COUNT(DISTINCT target.id)::bigint AS target_count \
+         FROM crosswalk_mappings AS mapping \
+         JOIN classification_concepts AS source ON source.id = mapping.source_concept_id \
+         JOIN classification_concepts AS target ON target.id = mapping.target_concept_id \
+         WHERE source.system_id = $1 AND target.system_id = $2 \
+           AND mapping.lifecycle <> 'rejected' \
+           AND ($3::text IS NULL OR EXISTS (SELECT 1 FROM classification_versions version WHERE version.concept_id = source.id AND version.release_id = $3)) \
+           AND ($4::text IS NULL OR EXISTS (SELECT 1 FROM classification_versions version WHERE version.concept_id = target.id AND version.release_id = $4)) \
+         GROUP BY source.id, source.external_code \
+         HAVING COUNT(DISTINCT target.id) > 1 \
+         ORDER BY source.external_code, source.id LIMIT $5 OFFSET $6",
+    )
+    .bind(&query.source_system_id)
+    .bind(&query.target_system_id)
+    .bind(&query.source_release_id)
+    .bind(&query.target_release_id)
+    .bind(limit + 1)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+    let has_more = rows.len() > limit as usize;
+    let mut items: Vec<_> = rows
+        .into_iter()
+        .take(limit as usize)
+        .map(|row| CrosswalkAmbiguitySource {
+            concept_id: row.get("source_concept_id"),
+            code: row.get("source_code"),
+            label: row.get("source_label"),
+            target_count: row.get("target_count"),
+            targets: Vec::new(),
+        })
+        .collect();
+    let source_indexes: HashMap<String, usize> = items
+        .iter()
+        .enumerate()
+        .map(|(index, source)| (source.concept_id.clone(), index))
+        .collect();
+    let source_ids: Vec<String> = items
+        .iter()
+        .map(|source| source.concept_id.clone())
+        .collect();
+    let rows = match sqlx::query(
+        "SELECT mapping.source_concept_id, target.id AS target_concept_id, \
+                target.external_code AS target_code, \
+                (SELECT version.label FROM classification_versions AS version \
+                 JOIN taxonomy_releases AS release ON release.id = version.release_id \
+                 WHERE version.concept_id = target.id \
+                   AND ($4::text IS NULL OR version.release_id = $4) \
+                 ORDER BY release.retrieved_at DESC, version.release_id DESC LIMIT 1) AS target_label, \
+                mapping.relationship_type, mapping.lifecycle \
+         FROM crosswalk_mappings AS mapping \
+         JOIN classification_concepts AS source ON source.id = mapping.source_concept_id \
+         JOIN classification_concepts AS target ON target.id = mapping.target_concept_id \
+         WHERE mapping.source_concept_id = ANY($1) \
+           AND source.system_id = $2 AND target.system_id = $3 \
+           AND mapping.lifecycle <> 'rejected' \
+           AND ($5::text IS NULL OR EXISTS (SELECT 1 FROM classification_versions version WHERE version.concept_id = source.id AND version.release_id = $5)) \
+           AND ($4::text IS NULL OR EXISTS (SELECT 1 FROM classification_versions version WHERE version.concept_id = target.id AND version.release_id = $4)) \
+         ORDER BY mapping.source_concept_id, target.external_code, target.id, mapping.relationship_type, mapping.lifecycle",
+    )
+    .bind(&source_ids)
+    .bind(&query.source_system_id)
+    .bind(&query.target_system_id)
+    .bind(&query.target_release_id)
+    .bind(&query.source_release_id)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+    for row in rows {
+        let source_id: String = row.get("source_concept_id");
+        let Some(source) = source_indexes
+            .get(&source_id)
+            .and_then(|index| items.get_mut(*index))
+        else {
+            continue;
+        };
+        let target_id: String = row.get("target_concept_id");
+        let mapping = CrosswalkAmbiguityMapping {
+            relationship_type: row.get("relationship_type"),
+            lifecycle: row.get("lifecycle"),
+        };
+        if let Some(target) = source
+            .targets
+            .iter_mut()
+            .find(|target| target.concept_id == target_id)
+        {
+            target.mappings.push(mapping);
+        } else {
+            source.targets.push(CrosswalkAmbiguityTarget {
+                concept_id: target_id,
+                code: row.get("target_code"),
+                label: row.get("target_label"),
+                mappings: vec![mapping],
+            });
+        }
+    }
+    (
+        StatusCode::OK,
+        Json(CrosswalkAmbiguitiesPage {
+            source_system_id: query.source_system_id,
+            target_system_id: query.target_system_id,
+            source_release_id: query.source_release_id,
+            target_release_id: query.target_release_id,
+            items,
+            limit,
+            offset,
+            has_more,
+            next_offset: has_more.then(|| offset.saturating_add(limit)),
+            semantics: "A source is listed when more than one distinct target has a persisted non-rejected mapping in the selected system pair and releases. Rejected mappings are excluded. This count describes stored mapping alternatives and does not establish semantic uncertainty, error, or equivalence.",
+        }),
+    )
+        .into_response()
+}
+
 async fn crosswalk_coverage(
     State(state): State<Arc<AppState>>,
     Query(query): Query<CrosswalkCoverageQuery>,
@@ -3110,6 +3354,7 @@ async fn main() {
             get(crosswalk_mapping_evidence),
         )
         .route("/api/v1/crosswalk/flows", get(crosswalk_flows))
+        .route("/api/v1/crosswalk/ambiguities", get(crosswalk_ambiguities))
         .route("/api/v1/crosswalk/coverage", get(crosswalk_coverage))
         .route("/api/v1/graph/statistics", get(graph_health))
         .route("/api/v1/graph", get(graph))
@@ -3132,15 +3377,15 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        AppState, ChangesQuery, ClassificationNeighborsQuery, CrosswalkCoverageQuery,
-        CrosswalkFlowsQuery, CrosswalkMappingsQuery, EvidenceSearchQuery, HierarchyQuery,
-        ObservationQuery, ReleaseComparisonQuery, classification_ancestors,
+        AppState, ChangesQuery, ClassificationNeighborsQuery, CrosswalkAmbiguitiesQuery,
+        CrosswalkCoverageQuery, CrosswalkFlowsQuery, CrosswalkMappingsQuery, EvidenceSearchQuery,
+        HierarchyQuery, ObservationQuery, ReleaseComparisonQuery, classification_ancestors,
         classification_descendants, classification_evidence, classification_hierarchy,
         classification_history, classification_mapping_reviews, classification_mappings,
-        classification_neighbors, classification_observations, crosswalk_coverage, crosswalk_flows,
-        crosswalk_mapping, crosswalk_mapping_evidence, crosswalk_mappings, evidence_search,
-        graph_health, page, release_comparison, source_snapshots, sources, system_releases,
-        taxonomy_changes, taxonomy_tree,
+        classification_neighbors, classification_observations, crosswalk_ambiguities,
+        crosswalk_coverage, crosswalk_flows, crosswalk_mapping, crosswalk_mapping_evidence,
+        crosswalk_mappings, evidence_search, graph_health, page, release_comparison,
+        source_snapshots, sources, system_releases, taxonomy_changes, taxonomy_tree,
     };
     use axum::{body::to_bytes, extract::State, http::StatusCode, response::IntoResponse};
     use petgraph::{algo::is_cyclic_directed, graph::DiGraph};
@@ -4493,6 +4738,20 @@ mod tests {
         .await
         .into_response();
         assert_eq!(flows.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let ambiguities = crosswalk_ambiguities(
+            State(Arc::new(AppState { database: None })),
+            axum::extract::Query(CrosswalkAmbiguitiesQuery {
+                source_system_id: "chicago-iucr".to_owned(),
+                target_system_id: "chicago-fbi-field".to_owned(),
+                source_release_id: None,
+                target_release_id: None,
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(ambiguities.status(), StatusCode::SERVICE_UNAVAILABLE);
         let evidence_search_response = evidence_search(
             State(Arc::new(AppState { database: None })),
             axum::extract::Query(EvidenceSearchQuery {
@@ -6237,6 +6496,234 @@ mod tests {
             .unwrap();
         sqlx::query("DELETE FROM taxonomy_releases WHERE id = ANY($1)")
             .bind(vec![source_release, target_release])
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the migrated PostgreSQL service"]
+    async fn crosswalk_ambiguities_lists_distinct_non_rejected_targets_by_source() {
+        let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+        let pool = PgPool::connect(&database_url).await.unwrap();
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+            .to_string();
+        let source_release = format!("api-test-ambiguity-source-release-{unique}");
+        let target_release = format!("api-test-ambiguity-target-release-{unique}");
+        let empty_target_release = format!("api-test-ambiguity-empty-release-{unique}");
+        for (id, system_id, label) in [
+            (&source_release, "chicago-iucr", "Source"),
+            (&target_release, "chicago-fbi-field", "Target"),
+            (&empty_target_release, "chicago-fbi-field", "Empty target"),
+        ] {
+            sqlx::query(
+                "INSERT INTO taxonomy_releases (id, system_id, label, source_url, retrieved_at) \
+                 VALUES ($1, $2, $3, 'https://example.test/release', now())",
+            )
+            .bind(id)
+            .bind(system_id)
+            .bind(format!("{label} {unique}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let source_a = format!("api-test-ambiguity-source-a-{unique}");
+        let source_b = format!("api-test-ambiguity-source-b-{unique}");
+        let source_c = format!("api-test-ambiguity-source-c-{unique}");
+        let target_a = format!("api-test-ambiguity-target-a-{unique}");
+        let target_b = format!("api-test-ambiguity-target-b-{unique}");
+        let target_c = format!("api-test-ambiguity-target-c-{unique}");
+        for (id, system_id, code) in [
+            (&source_a, "chicago-iucr", "SOURCE-A"),
+            (&source_b, "chicago-iucr", "SOURCE-B"),
+            (&source_c, "chicago-iucr", "SOURCE-C"),
+            (&target_a, "chicago-fbi-field", "TARGET-A"),
+            (&target_b, "chicago-fbi-field", "TARGET-B"),
+            (&target_c, "chicago-fbi-field", "TARGET-C"),
+        ] {
+            sqlx::query(
+                "INSERT INTO classification_concepts (id, system_id, external_code) \
+                 VALUES ($1, $2, $3)",
+            )
+            .bind(id)
+            .bind(system_id)
+            .bind(format!("{code}-{unique}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        for (concept, release, label) in [
+            (&source_a, &source_release, "Source A"),
+            (&source_b, &source_release, "Source B"),
+            (&source_c, &source_release, "Source C"),
+            (&target_a, &target_release, "Target A"),
+            (&target_b, &target_release, "Target B"),
+            (&target_c, &target_release, "Target C"),
+        ] {
+            sqlx::query(
+                "INSERT INTO classification_versions (concept_id, release_id, label, raw_record) \
+                 VALUES ($1, $2, $3, '{}'::jsonb)",
+            )
+            .bind(concept)
+            .bind(release)
+            .bind(format!("{label} {unique}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO crosswalk_mappings \
+             (source_concept_id, target_concept_id, relationship_type, lifecycle) \
+             VALUES ($1, $4, 'close_match', 'candidate'), \
+                    ($1, $5, 'related_match', 'accepted'), \
+                    ($1, $6, 'possible_mapping', 'rejected'), \
+                    ($2, $4, 'observed_mapping', 'candidate'), \
+                    ($2, $5, 'exact_match', 'reviewed'), \
+                    ($3, $4, 'exact_match', 'candidate')",
+        )
+        .bind(&source_a)
+        .bind(&source_b)
+        .bind(&source_c)
+        .bind(&target_a)
+        .bind(&target_b)
+        .bind(&target_c)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let state = State(Arc::new(AppState {
+            database: Some(pool.clone()),
+        }));
+        let first_page = crosswalk_ambiguities(
+            state.clone(),
+            axum::extract::Query(CrosswalkAmbiguitiesQuery {
+                source_system_id: "chicago-iucr".to_owned(),
+                target_system_id: "chicago-fbi-field".to_owned(),
+                source_release_id: Some(source_release.clone()),
+                target_release_id: Some(target_release.clone()),
+                limit: Some(1),
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(first_page.status(), StatusCode::OK);
+        let body = to_bytes(first_page.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"].as_array().unwrap().len(), 1);
+        assert_eq!(payload["items"][0]["concept_id"], source_a);
+        assert_eq!(payload["items"][0]["target_count"], 2);
+        assert_eq!(payload["items"][0]["targets"].as_array().unwrap().len(), 2);
+        assert_eq!(payload["items"][0]["label"], format!("Source A {unique}"));
+        assert_eq!(
+            payload["items"][0]["targets"][0]["label"],
+            format!("Target A {unique}")
+        );
+        assert_eq!(
+            payload["items"][0]["targets"][0]["mappings"][0]["lifecycle"],
+            "candidate"
+        );
+        assert_eq!(
+            payload["items"][0]["targets"][1]["mappings"][0]["lifecycle"],
+            "accepted"
+        );
+        assert!(
+            !payload["items"][0]["targets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|target| target["concept_id"] == target_c)
+        );
+        assert_eq!(payload["has_more"], true);
+        assert_eq!(payload["next_offset"], 1);
+
+        let second_page = crosswalk_ambiguities(
+            state.clone(),
+            axum::extract::Query(CrosswalkAmbiguitiesQuery {
+                source_system_id: "chicago-iucr".to_owned(),
+                target_system_id: "chicago-fbi-field".to_owned(),
+                source_release_id: Some(source_release.clone()),
+                target_release_id: Some(target_release.clone()),
+                limit: Some(1),
+                offset: Some(1),
+            }),
+        )
+        .await
+        .into_response();
+        let body = to_bytes(second_page.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"][0]["concept_id"], source_b);
+        assert_eq!(payload["items"][0]["target_count"], 2);
+        assert_eq!(payload["has_more"], false);
+        assert!(payload["next_offset"].is_null());
+
+        let empty = crosswalk_ambiguities(
+            state.clone(),
+            axum::extract::Query(CrosswalkAmbiguitiesQuery {
+                source_system_id: "chicago-iucr".to_owned(),
+                target_system_id: "chicago-fbi-field".to_owned(),
+                source_release_id: Some(source_release.clone()),
+                target_release_id: Some(empty_target_release.clone()),
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        let body = to_bytes(empty.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["items"], serde_json::json!([]));
+
+        let same_system = crosswalk_ambiguities(
+            state.clone(),
+            axum::extract::Query(CrosswalkAmbiguitiesQuery {
+                source_system_id: "chicago-iucr".to_owned(),
+                target_system_id: "chicago-iucr".to_owned(),
+                source_release_id: None,
+                target_release_id: None,
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(same_system.status(), StatusCode::BAD_REQUEST);
+        let missing_release = crosswalk_ambiguities(
+            state,
+            axum::extract::Query(CrosswalkAmbiguitiesQuery {
+                source_system_id: "chicago-iucr".to_owned(),
+                target_system_id: "chicago-fbi-field".to_owned(),
+                source_release_id: Some(format!("missing-{unique}")),
+                target_release_id: None,
+                limit: None,
+                offset: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(missing_release.status(), StatusCode::NOT_FOUND);
+
+        sqlx::query("DELETE FROM crosswalk_mappings WHERE source_concept_id = ANY($1)")
+            .bind(vec![&source_a, &source_b, &source_c])
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM classification_versions WHERE release_id = ANY($1)")
+            .bind(vec![&source_release, &target_release])
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM classification_concepts WHERE id = ANY($1)")
+            .bind(vec![
+                source_a, source_b, source_c, target_a, target_b, target_c,
+            ])
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM taxonomy_releases WHERE id = ANY($1)")
+            .bind(vec![source_release, target_release, empty_target_release])
             .execute(&pool)
             .await
             .unwrap();
