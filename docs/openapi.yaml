@@ -5,13 +5,43 @@ info:
   description: >-
     Current Axum API surface for health, metadata, systems, sources,
     classification lookup/search, persisted history, global taxonomy changes,
-    release pair comparisons,
+    release pair and persisted classification comparisons,
     hierarchy, mapping evidence, crosswalk mappings, coverage, mapping reviews,
     bounded graph traversal, paginated graph data, and graph statistics. Classification namespaces
     remain distinct; observed associations do not imply semantic equivalence.
 servers:
   - url: http://localhost:8080
 paths:
+  /api/v1/compare:
+    get:
+      operationId: compareClassifications
+      summary: Compare two persisted classification versions
+      parameters:
+        - { name: source_id, in: query, required: true, schema: { type: string } }
+        - { name: source_release_id, in: query, required: true, schema: { type: string } }
+        - { name: target_id, in: query, required: true, schema: { type: string } }
+        - { name: target_release_id, in: query, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Selected persisted versions and direct mappings between their concepts.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClassificationComparisonResponse' }
+        '404':
+          description: A release or selected classification version was not found.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: The comparison query failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /api/v1/health:
     get:
       operationId: getHealth
@@ -1588,6 +1618,29 @@ components:
         offset: { type: integer }
         has_more: { type: boolean }
         next_offset: { type: [integer, 'null'] }
+        semantics: { type: string }
+    ClassificationComparisonVersion:
+      type: object
+      required: [id, system_id, release_id, code, label, description, index_code, active, attributes]
+      properties:
+        id: { type: string }
+        system_id: { type: string }
+        release_id: { type: string }
+        code: { type: string }
+        label: { type: string }
+        description: { type: [string, 'null'] }
+        index_code: { type: [string, 'null'] }
+        active: { type: [boolean, 'null'] }
+        attributes: { type: object, additionalProperties: true }
+    ClassificationComparisonResponse:
+      type: object
+      required: [source, target, mappings, semantics]
+      properties:
+        source: { $ref: '#/components/schemas/ClassificationComparisonVersion' }
+        target: { $ref: '#/components/schemas/ClassificationComparisonVersion' }
+        mappings:
+          type: array
+          items: { $ref: '#/components/schemas/ClassificationMappingItem' }
         semantics: { type: string }
     HierarchyItem:
       type: object
