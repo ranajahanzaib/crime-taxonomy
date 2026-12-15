@@ -585,6 +585,35 @@ struct ReleaseComparisonPage {
 }
 
 #[derive(Deserialize)]
+struct ClassificationComparisonQuery {
+    source_id: String,
+    source_release_id: String,
+    target_id: String,
+    target_release_id: String,
+}
+
+#[derive(Serialize)]
+struct ClassificationComparisonVersion {
+    id: String,
+    system_id: String,
+    release_id: String,
+    code: String,
+    label: String,
+    description: Option<String>,
+    index_code: Option<String>,
+    active: Option<bool>,
+    attributes: serde_json::Value,
+}
+
+#[derive(Serialize)]
+struct ClassificationComparisonResponse {
+    source: ClassificationComparisonVersion,
+    target: ClassificationComparisonVersion,
+    mappings: Vec<ClassificationMappingItem>,
+    semantics: &'static str,
+}
+
+#[derive(Deserialize)]
 struct HierarchyQuery {
     release_id: String,
     direction: Option<String>,
@@ -1018,6 +1047,175 @@ async fn classification(
         Ok(None) => (StatusCode::NOT_FOUND, Json(serde_json::json!({"error":"classification_not_found"}))),
         Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error":"database_query_failed"}))),
     }
+}
+
+async fn classification_comparison_version(
+    pool: &PgPool,
+    classification_id: &str,
+    release_id: &str,
+) -> Result<Option<ClassificationComparisonVersion>, sqlx::Error> {
+    let row = sqlx::query(
+        "SELECT concept.id, concept.system_id, version.release_id, \
+                concept.external_code, version.label, version.description, \
+                version.index_code, version.active, version.raw_record \
+         FROM classification_concepts AS concept \
+         JOIN classification_versions AS version ON version.concept_id = concept.id \
+         JOIN taxonomy_releases AS release ON release.id = version.release_id \
+         WHERE concept.id = $1 AND release.id = $2 AND concept.system_id = release.system_id",
+    )
+    .bind(classification_id)
+    .bind(release_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|row| ClassificationComparisonVersion {
+        id: row.get("id"),
+        system_id: row.get("system_id"),
+        release_id: row.get("release_id"),
+        code: row.get("external_code"),
+        label: row.get("label"),
+        description: row.get("description"),
+        index_code: row.get("index_code"),
+        active: row.get("active"),
+        attributes: row.get("raw_record"),
+    }))
+}
+
+async fn classification_comparison(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<ClassificationComparisonQuery>,
+) -> impl IntoResponse {
+    let Some(pool) = &state.database else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"database_unavailable"})),
+        )
+            .into_response();
+    };
+    let releases = match sqlx::query(
+        "SELECT \
+           EXISTS (SELECT 1 FROM taxonomy_releases WHERE id = $1) AS source_release_exists, \
+           EXISTS (SELECT 1 FROM taxonomy_releases WHERE id = $2) AS target_release_exists",
+    )
+    .bind(&query.source_release_id)
+    .bind(&query.target_release_id)
+    .fetch_one(pool)
+    .await
+    {
+        Ok(row) => row,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+    if !releases.get::<bool, _>("source_release_exists") {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error":"source_release_not_found"})),
+        )
+            .into_response();
+    }
+    if !releases.get::<bool, _>("target_release_exists") {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error":"target_release_not_found"})),
+        )
+            .into_response();
+    }
+    let source =
+        match classification_comparison_version(pool, &query.source_id, &query.source_release_id)
+            .await
+        {
+            Ok(Some(version)) => version,
+            Ok(None) => {
+                return (
+                    StatusCode::NOT_FOUND,
+                    Json(serde_json::json!({"error":"source_classification_release_not_found"})),
+                )
+                    .into_response();
+            }
+            Err(_) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({"error":"database_query_failed"})),
+                )
+                    .into_response();
+            }
+        };
+    let target =
+        match classification_comparison_version(pool, &query.target_id, &query.target_release_id)
+            .await
+        {
+            Ok(Some(version)) => version,
+            Ok(None) => {
+                return (
+                    StatusCode::NOT_FOUND,
+                    Json(serde_json::json!({"error":"target_classification_release_not_found"})),
+                )
+                    .into_response();
+            }
+            Err(_) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({"error":"database_query_failed"})),
+                )
+                    .into_response();
+            }
+        };
+    let rows = match sqlx::query(
+        "SELECT mapping.id, mapping.source_concept_id, source.system_id AS source_system_id, \
+                source.external_code AS source_code, mapping.target_concept_id, \
+                target.system_id AS target_system_id, target.external_code AS target_code, \
+                mapping.relationship_type, mapping.lifecycle, \
+                to_char(mapping.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at \
+         FROM crosswalk_mappings AS mapping \
+         JOIN classification_concepts AS source ON source.id = mapping.source_concept_id \
+         JOIN classification_concepts AS target ON target.id = mapping.target_concept_id \
+         WHERE (mapping.source_concept_id = $1 AND mapping.target_concept_id = $2) \
+            OR (mapping.source_concept_id = $2 AND mapping.target_concept_id = $1) \
+         ORDER BY mapping.source_concept_id, mapping.target_concept_id, mapping.relationship_type, mapping.id",
+    )
+    .bind(&query.source_id)
+    .bind(&query.target_id)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+    let mappings = rows
+        .iter()
+        .map(|row| ClassificationMappingItem {
+            id: row.get("id"),
+            source_concept_id: row.get("source_concept_id"),
+            source_system_id: row.get("source_system_id"),
+            source_code: row.get("source_code"),
+            target_concept_id: row.get("target_concept_id"),
+            target_system_id: row.get("target_system_id"),
+            target_code: row.get("target_code"),
+            relationship_type: row.get("relationship_type"),
+            lifecycle: row.get("lifecycle"),
+            created_at: row.get("created_at"),
+        })
+        .collect();
+    (
+        StatusCode::OK,
+        Json(ClassificationComparisonResponse {
+            source,
+            target,
+            mappings,
+            semantics: "Classification fields are returned from the selected persisted versions. Mappings are only persisted direct crosswalk rows between the exact concepts, returned in stored direction; an empty list means no direct row is recorded and does not imply that no relationship exists. Comparison does not infer equivalence.",
+        }),
+    )
+        .into_response()
 }
 
 async fn classification_observations(
@@ -3600,6 +3798,7 @@ async fn main() {
         .route("/api/v1/metadata", get(metadata))
         .route("/api/v1/changes", get(taxonomy_changes))
         .route("/api/v1/releases/compare", get(release_comparison))
+        .route("/api/v1/compare", get(classification_comparison))
         .route("/api/v1/systems", get(systems))
         .route("/api/v1/systems/{id}/releases", get(system_releases))
         .route("/api/v1/sources", get(sources))
@@ -3675,10 +3874,11 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        AppState, ChangesQuery, ClassificationNeighborsQuery, CrosswalkAmbiguitiesQuery,
-        CrosswalkCoverageQuery, CrosswalkFlowsQuery, CrosswalkMappingsQuery, EvidenceSearchQuery,
-        GraphPathQuery, HierarchyQuery, ObservationQuery, ReleaseComparisonQuery,
-        classification_ancestors, classification_descendants, classification_evidence,
+        AppState, ChangesQuery, ClassificationComparisonQuery, ClassificationNeighborsQuery,
+        CrosswalkAmbiguitiesQuery, CrosswalkCoverageQuery, CrosswalkFlowsQuery,
+        CrosswalkMappingsQuery, EvidenceSearchQuery, GraphPathQuery, HierarchyQuery,
+        ObservationQuery, ReleaseComparisonQuery, classification_ancestors,
+        classification_comparison, classification_descendants, classification_evidence,
         classification_hierarchy, classification_history, classification_mapping_reviews,
         classification_mappings, classification_neighbors, classification_observations,
         crosswalk_ambiguities, crosswalk_coverage, crosswalk_flows, crosswalk_mapping,
@@ -4189,6 +4389,140 @@ mod tests {
         let body = to_bytes(response.into_body(), 1024).await.unwrap();
         let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(payload["error"], "database_unavailable");
+    }
+
+    #[tokio::test]
+    async fn classification_comparison_endpoint_reports_unconfigured_database() {
+        let response = classification_comparison(
+            State(Arc::new(AppState { database: None })),
+            axum::extract::Query(ClassificationComparisonQuery {
+                source_id: "source".to_owned(),
+                source_release_id: "source-release".to_owned(),
+                target_id: "target".to_owned(),
+                target_release_id: "target-release".to_owned(),
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["error"], "database_unavailable");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the migrated PostgreSQL service"]
+    async fn classification_comparison_returns_exact_versions_and_direct_mappings() {
+        let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+        let pool = PgPool::connect(&database_url).await.unwrap();
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+            .to_string();
+        let source_release = format!("api-test-compare-source-release-{unique}");
+        let target_release = format!("api-test-compare-target-release-{unique}");
+        let source_id = format!("api-test-compare-source-{unique}");
+        let target_id = format!("api-test-compare-target-{unique}");
+        let unrelated_id = format!("api-test-compare-unrelated-{unique}");
+        for (id, system_id) in [
+            (&source_release, "chicago-iucr"),
+            (&target_release, "chicago-fbi-field"),
+        ] {
+            sqlx::query("INSERT INTO taxonomy_releases (id, system_id, label, source_url, retrieved_at) VALUES ($1, $2, $1, 'https://example.invalid/release', now())")
+                .bind(id).bind(system_id).execute(&pool).await.unwrap();
+        }
+        for (id, system_id, code) in [
+            (&source_id, "chicago-iucr", "SRC"),
+            (&target_id, "chicago-fbi-field", "DST"),
+            (&unrelated_id, "chicago-fbi-field", "OTHER"),
+        ] {
+            sqlx::query("INSERT INTO classification_concepts (id, system_id, external_code) VALUES ($1, $2, $3)")
+                .bind(id).bind(system_id).bind(format!("{code}{unique}")).execute(&pool).await.unwrap();
+        }
+        for (concept_id, release_id, label) in [
+            (&source_id, &source_release, "Source label"),
+            (&target_id, &target_release, "Target label"),
+            (&unrelated_id, &target_release, "Unrelated label"),
+        ] {
+            sqlx::query("INSERT INTO classification_versions (concept_id, release_id, label, description, index_code, active, raw_record) VALUES ($1, $2, $3, 'Stored description', 'IDX', true, '{\"detail\":\"stored\"}'::jsonb)")
+                .bind(concept_id).bind(release_id).bind(label).execute(&pool).await.unwrap();
+        }
+        sqlx::query("INSERT INTO crosswalk_mappings (source_concept_id, target_concept_id, relationship_type, lifecycle) VALUES ($1, $2, 'observed_mapping', 'candidate'), ($2, $1, 'close_match', 'accepted'), ($2, $3, 'possible_mapping', 'reviewed')")
+            .bind(&source_id).bind(&target_id).bind(&unrelated_id).execute(&pool).await.unwrap();
+
+        let state = State(Arc::new(AppState {
+            database: Some(pool.clone()),
+        }));
+        let compare = |target_id: String| {
+            classification_comparison(
+                state.clone(),
+                axum::extract::Query(ClassificationComparisonQuery {
+                    source_id: source_id.clone(),
+                    source_release_id: source_release.clone(),
+                    target_id,
+                    target_release_id: target_release.clone(),
+                }),
+            )
+        };
+        let response = compare(target_id.clone()).await.into_response();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 8192).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["source"]["label"], "Source label");
+        assert_eq!(payload["source"]["description"], "Stored description");
+        assert_eq!(payload["source"]["attributes"]["detail"], "stored");
+        assert_eq!(payload["target"]["label"], "Target label");
+        assert_eq!(payload["mappings"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            payload["mappings"][0]["relationship_type"],
+            "observed_mapping"
+        );
+        assert_eq!(payload["mappings"][0]["lifecycle"], "candidate");
+        assert_eq!(payload["mappings"][1]["relationship_type"], "close_match");
+        assert_eq!(payload["mappings"][1]["lifecycle"], "accepted");
+
+        let response = compare(unrelated_id.clone()).await.into_response();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 8192).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["mappings"], serde_json::json!([]));
+
+        let response = classification_comparison(
+            state,
+            axum::extract::Query(ClassificationComparisonQuery {
+                source_id: source_id.clone(),
+                source_release_id: source_release.clone(),
+                target_id: target_id.clone(),
+                target_release_id: "missing-release".to_owned(),
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+        sqlx::query("DELETE FROM crosswalk_mappings WHERE (source_concept_id = $1 AND target_concept_id = $2) OR (source_concept_id = $2 AND target_concept_id IN ($1, $3))")
+            .bind(&source_id).bind(&target_id).bind(&unrelated_id).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM classification_versions WHERE concept_id IN ($1, $2, $3)")
+            .bind(&source_id)
+            .bind(&target_id)
+            .bind(&unrelated_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM classification_concepts WHERE id IN ($1, $2, $3)")
+            .bind(&source_id)
+            .bind(&target_id)
+            .bind(&unrelated_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM taxonomy_releases WHERE id IN ($1, $2)")
+            .bind(&source_release)
+            .bind(&target_release)
+            .execute(&pool)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

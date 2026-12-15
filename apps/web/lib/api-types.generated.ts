@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/api/v1/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Compare two persisted classification versions */
+        get: operations["compareClassifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -825,6 +842,25 @@ export interface components {
             next_offset: number | null;
             semantics: string;
         };
+        ClassificationComparisonVersion: {
+            id: string;
+            system_id: string;
+            release_id: string;
+            code: string;
+            label: string;
+            description: string | null;
+            index_code: string | null;
+            active: boolean | null;
+            attributes: {
+                [key: string]: unknown;
+            };
+        };
+        ClassificationComparisonResponse: {
+            source: components["schemas"]["ClassificationComparisonVersion"];
+            target: components["schemas"]["ClassificationComparisonVersion"];
+            mappings: components["schemas"]["ClassificationMappingItem"][];
+            semantics: string;
+        };
         HierarchyItem: {
             classification_id: string;
             system_id: string;
@@ -1174,6 +1210,58 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    compareClassifications: {
+        parameters: {
+            query: {
+                source_id: string;
+                source_release_id: string;
+                target_id: string;
+                target_release_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Selected persisted versions and direct mappings between their concepts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassificationComparisonResponse"];
+                };
+            };
+            /** @description A release or selected classification version was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The comparison query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getHealth: {
         parameters: {
             query?: never;
