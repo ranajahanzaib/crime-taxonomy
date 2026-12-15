@@ -353,6 +353,15 @@ struct GraphQuery {
 }
 
 #[derive(Deserialize)]
+struct GraphPathQuery {
+    release_id: String,
+    source_id: String,
+    target_id: String,
+    max_depth: Option<i64>,
+    max_nodes: Option<i64>,
+}
+
+#[derive(Deserialize)]
 struct TaxonomyTreeQuery {
     release_id: String,
     limit: Option<i64>,
@@ -388,6 +397,21 @@ struct GraphPage {
     offset: i64,
     has_more: bool,
     next_offset: Option<i64>,
+    semantics: &'static str,
+}
+
+#[derive(Serialize)]
+struct GraphPathResponse {
+    system_id: String,
+    release_id: String,
+    source_id: String,
+    target_id: String,
+    found: bool,
+    path: Vec<GraphNode>,
+    edges: Vec<GraphEdge>,
+    depth: Option<i64>,
+    max_depth: i64,
+    max_nodes: i64,
     semantics: &'static str,
 }
 
@@ -3134,6 +3158,279 @@ async fn graph(
     })).into_response()
 }
 
+async fn graph_path(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<GraphPathQuery>,
+) -> impl IntoResponse {
+    let Some(pool) = &state.database else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"database_unavailable"})),
+        )
+            .into_response();
+    };
+    let system_id = match sqlx::query_scalar::<_, String>(
+        "SELECT system_id FROM taxonomy_releases WHERE id = $1",
+    )
+    .bind(&query.release_id)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(Some(system_id)) => system_id,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({"error":"release_not_found"})),
+            )
+                .into_response();
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+    let endpoint_validation = match sqlx::query(
+        "SELECT \
+           EXISTS (SELECT 1 FROM classification_concepts concept \
+                   JOIN classification_versions version ON version.concept_id = concept.id \
+                   WHERE concept.id = $1 AND concept.system_id = $3 AND version.release_id = $4) AS source_exists, \
+           EXISTS (SELECT 1 FROM classification_concepts concept \
+                   JOIN classification_versions version ON version.concept_id = concept.id \
+                   WHERE concept.id = $2 AND concept.system_id = $3 AND version.release_id = $4) AS target_exists",
+    )
+    .bind(&query.source_id)
+    .bind(&query.target_id)
+    .bind(&system_id)
+    .bind(&query.release_id)
+    .fetch_one(pool)
+    .await
+    {
+        Ok(row) => row,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+    if !endpoint_validation.get::<bool, _>("source_exists")
+        || !endpoint_validation.get::<bool, _>("target_exists")
+    {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error":"classification_release_not_found"})),
+        )
+            .into_response();
+    }
+    let max_depth = query.max_depth.unwrap_or(4).clamp(1, 8);
+    let max_nodes = query.max_nodes.unwrap_or(100).clamp(1, 500);
+    let endpoint_ids = if query.source_id == query.target_id {
+        vec![query.source_id.clone()]
+    } else {
+        vec![query.source_id.clone(), query.target_id.clone()]
+    };
+    let endpoint_rows = match sqlx::query(
+        "SELECT concept.id, concept.system_id, version.release_id, concept.external_code, \
+                version.label, version.description, version.active \
+         FROM classification_concepts concept \
+         JOIN classification_versions version ON version.concept_id = concept.id \
+         WHERE concept.id = ANY($1) AND concept.system_id = $2 AND version.release_id = $3 \
+         ORDER BY concept.id",
+    )
+    .bind(&endpoint_ids)
+    .bind(&system_id)
+    .bind(&query.release_id)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+    let mut node_by_id: HashMap<String, GraphNode> = endpoint_rows
+        .into_iter()
+        .map(|row| {
+            let node = GraphNode {
+                id: row.get("id"),
+                system_id: row.get("system_id"),
+                release_id: row.get("release_id"),
+                code: row.get("external_code"),
+                label: row.get("label"),
+                description: row.get("description"),
+                active: row.get("active"),
+            };
+            (node.id.clone(), node)
+        })
+        .collect();
+    let mut previous: HashMap<String, (String, GraphEdge)> = HashMap::new();
+    let mut visited = HashSet::from([query.source_id.clone()]);
+    let mut frontier = vec![query.source_id.clone()];
+    let mut found = query.source_id == query.target_id;
+    for _ in 0..max_depth {
+        if found || frontier.is_empty() {
+            break;
+        }
+        let frontier_set: HashSet<String> = frontier.iter().cloned().collect();
+        let edge_limit = max_nodes.saturating_mul(25).saturating_add(1);
+        let rows = match sqlx::query(
+            "SELECT relationship.source_concept_id, relationship.target_concept_id, \
+                    relationship.relationship_type, relationship.release_id, \
+                    source.id AS source_id, source.system_id AS source_system_id, \
+                    source.external_code AS source_code, source_version.label AS source_label, \
+                    source_version.description AS source_description, source_version.active AS source_active, \
+                    target.id AS target_id, target.system_id AS target_system_id, \
+                    target.external_code AS target_code, target_version.label AS target_label, \
+                    target_version.description AS target_description, target_version.active AS target_active \
+             FROM classification_relationships relationship \
+             JOIN classification_concepts source ON source.id = relationship.source_concept_id \
+             JOIN classification_concepts target ON target.id = relationship.target_concept_id \
+             JOIN classification_versions source_version ON source_version.concept_id = source.id AND source_version.release_id = relationship.release_id \
+             JOIN classification_versions target_version ON target_version.concept_id = target.id AND target_version.release_id = relationship.release_id \
+             WHERE relationship.release_id = $1 AND source.system_id = $2 AND target.system_id = $2 \
+               AND relationship.relationship_type IN ('belongs_to', 'broader_than', 'narrower_than') \
+               AND (relationship.source_concept_id = ANY($3) OR relationship.target_concept_id = ANY($3)) \
+             ORDER BY relationship.source_concept_id, relationship.target_concept_id, relationship.relationship_type \
+             LIMIT $4",
+        )
+        .bind(&query.release_id)
+        .bind(&system_id)
+        .bind(&frontier)
+        .bind(edge_limit)
+        .fetch_all(pool)
+        .await
+        {
+            Ok(rows) => rows,
+            Err(_) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({"error":"database_query_failed"})),
+                )
+                    .into_response();
+            }
+        };
+        if rows.len() as i64 >= edge_limit {
+            return (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                Json(serde_json::json!({"error":"graph_traversal_limit_exceeded"})),
+            )
+                .into_response();
+        }
+        let mut next_frontier = Vec::new();
+        for row in rows {
+            let stored_source: String = row.get("source_concept_id");
+            let stored_target: String = row.get("target_concept_id");
+            let (current_id, next_id, next_is_source) = if frontier_set.contains(&stored_source) {
+                (stored_source.clone(), stored_target.clone(), false)
+            } else if frontier_set.contains(&stored_target) {
+                (stored_target.clone(), stored_source.clone(), true)
+            } else {
+                continue;
+            };
+            if visited.contains(&next_id) {
+                continue;
+            }
+            if visited.len() as i64 >= max_nodes {
+                return (
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    Json(serde_json::json!({"error":"graph_traversal_limit_exceeded"})),
+                )
+                    .into_response();
+            }
+            let next_node = if next_is_source {
+                GraphNode {
+                    id: row.get("source_id"),
+                    system_id: row.get("source_system_id"),
+                    release_id: row.get("release_id"),
+                    code: row.get("source_code"),
+                    label: row.get("source_label"),
+                    description: row.get("source_description"),
+                    active: row.get("source_active"),
+                }
+            } else {
+                GraphNode {
+                    id: row.get("target_id"),
+                    system_id: row.get("target_system_id"),
+                    release_id: row.get("release_id"),
+                    code: row.get("target_code"),
+                    label: row.get("target_label"),
+                    description: row.get("target_description"),
+                    active: row.get("target_active"),
+                }
+            };
+            node_by_id.insert(next_id.clone(), next_node);
+            let edge = GraphEdge {
+                source_id: stored_source,
+                target_id: stored_target,
+                relationship_type: row.get("relationship_type"),
+                kind: "hierarchy",
+                release_id: Some(row.get("release_id")),
+                lifecycle: None,
+            };
+            visited.insert(next_id.clone());
+            previous.insert(next_id.clone(), (current_id, edge));
+            if next_id == query.target_id {
+                found = true;
+                break;
+            }
+            next_frontier.push(next_id);
+        }
+        frontier = next_frontier;
+    }
+    let (path, edges, depth) = if found {
+        let mut path_ids = vec![query.target_id.clone()];
+        let mut path_edges = Vec::new();
+        let mut current_id = query.target_id.clone();
+        while current_id != query.source_id {
+            let Some((parent_id, edge)) = previous.remove(&current_id) else {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({"error":"database_query_failed"})),
+                )
+                    .into_response();
+            };
+            path_edges.push(edge);
+            current_id = parent_id;
+            path_ids.push(current_id.clone());
+        }
+        path_ids.reverse();
+        path_edges.reverse();
+        let path = path_ids
+            .into_iter()
+            .filter_map(|id| node_by_id.remove(&id))
+            .collect();
+        let depth = path_edges.len() as i64;
+        (path, path_edges, Some(depth))
+    } else {
+        (Vec::new(), Vec::new(), None)
+    };
+    (
+        StatusCode::OK,
+        Json(GraphPathResponse {
+            system_id,
+            release_id: query.release_id,
+            source_id: query.source_id,
+            target_id: query.target_id,
+            found,
+            path,
+            edges,
+            depth,
+            max_depth,
+            max_nodes,
+            semantics: "Returns the shortest path found using only persisted hierarchy relationships within the requested release. Stored edge direction is preserved in the response, but either endpoint may be traversed for path discovery. Crosswalk and temporal relationships are excluded; a path does not imply equivalence.",
+        }),
+    )
+        .into_response()
+}
+
 async fn taxonomy_tree(
     State(state): State<Arc<AppState>>,
     Query(query): Query<TaxonomyTreeQuery>,
@@ -3358,6 +3655,7 @@ async fn main() {
         .route("/api/v1/crosswalk/coverage", get(crosswalk_coverage))
         .route("/api/v1/graph/statistics", get(graph_health))
         .route("/api/v1/graph", get(graph))
+        .route("/api/v1/graph/path", get(graph_path))
         .route("/api/v1/taxonomy/tree", get(taxonomy_tree))
         .with_state(state)
         .layer(CompressionLayer::new())
@@ -3379,13 +3677,14 @@ mod tests {
     use super::{
         AppState, ChangesQuery, ClassificationNeighborsQuery, CrosswalkAmbiguitiesQuery,
         CrosswalkCoverageQuery, CrosswalkFlowsQuery, CrosswalkMappingsQuery, EvidenceSearchQuery,
-        HierarchyQuery, ObservationQuery, ReleaseComparisonQuery, classification_ancestors,
-        classification_descendants, classification_evidence, classification_hierarchy,
-        classification_history, classification_mapping_reviews, classification_mappings,
-        classification_neighbors, classification_observations, crosswalk_ambiguities,
-        crosswalk_coverage, crosswalk_flows, crosswalk_mapping, crosswalk_mapping_evidence,
-        crosswalk_mappings, evidence_search, graph_health, page, release_comparison,
-        source_snapshots, sources, system_releases, taxonomy_changes, taxonomy_tree,
+        GraphPathQuery, HierarchyQuery, ObservationQuery, ReleaseComparisonQuery,
+        classification_ancestors, classification_descendants, classification_evidence,
+        classification_hierarchy, classification_history, classification_mapping_reviews,
+        classification_mappings, classification_neighbors, classification_observations,
+        crosswalk_ambiguities, crosswalk_coverage, crosswalk_flows, crosswalk_mapping,
+        crosswalk_mapping_evidence, crosswalk_mappings, evidence_search, graph_health, graph_path,
+        page, release_comparison, source_snapshots, sources, system_releases, taxonomy_changes,
+        taxonomy_tree,
     };
     use axum::{body::to_bytes, extract::State, http::StatusCode, response::IntoResponse};
     use petgraph::{algo::is_cyclic_directed, graph::DiGraph};
@@ -4231,6 +4530,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn graph_path_endpoint_reports_unconfigured_database() {
+        let response = graph_path(
+            State(Arc::new(AppState { database: None })),
+            axum::extract::Query(GraphPathQuery {
+                release_id: "release-test".to_owned(),
+                source_id: "source".to_owned(),
+                target_id: "target".to_owned(),
+                max_depth: None,
+                max_nodes: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["error"], "database_unavailable");
+    }
+
+    #[tokio::test]
     async fn taxonomy_tree_endpoint_reports_unconfigured_database() {
         let response = taxonomy_tree(
             State(Arc::new(AppState { database: None })),
@@ -4246,6 +4565,224 @@ mod tests {
         let body = to_bytes(response.into_body(), 1024).await.unwrap();
         let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(payload["error"], "database_unavailable");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the migrated PostgreSQL service"]
+    async fn graph_path_finds_bounded_shortest_release_hierarchy_path() {
+        let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+        let pool = PgPool::connect(&database_url).await.unwrap();
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+            .to_string();
+        let release_id = format!("api-test-path-release-{unique}");
+        let source_id = format!("api-test-path-a-source-{unique}");
+        let alternate_id = format!("api-test-path-b-alternate-{unique}");
+        let middle_id = format!("api-test-path-c-middle-{unique}");
+        let target_id = format!("api-test-path-d-target-{unique}");
+        let isolated_id = format!("api-test-path-e-isolated-{unique}");
+        sqlx::query(
+            "INSERT INTO taxonomy_releases (id, system_id, label, source_url, retrieved_at) \
+             VALUES ($1, 'chicago-iucr', $1, 'https://example.test/release', now())",
+        )
+        .bind(&release_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (id, code) in [
+            (&source_id, "PATH-SOURCE"),
+            (&alternate_id, "PATH-ALTERNATE"),
+            (&middle_id, "PATH-MIDDLE"),
+            (&target_id, "PATH-TARGET"),
+            (&isolated_id, "PATH-ISOLATED"),
+        ] {
+            sqlx::query(
+                "INSERT INTO classification_concepts (id, system_id, external_code) \
+                 VALUES ($1, 'chicago-iucr', $2)",
+            )
+            .bind(id)
+            .bind(format!("{code}-{unique}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO classification_versions (concept_id, release_id, label, raw_record) \
+                 VALUES ($1, $2, $1, '{}'::jsonb)",
+            )
+            .bind(id)
+            .bind(&release_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO classification_relationships \
+             (release_id, source_concept_id, target_concept_id, relationship_type) \
+             VALUES ($1, $2, $3, 'belongs_to'), ($1, $3, $4, 'broader_than'), \
+                    ($1, $2, $5, 'belongs_to'), ($1, $5, $3, 'belongs_to')",
+        )
+        .bind(&release_id)
+        .bind(&source_id)
+        .bind(&middle_id)
+        .bind(&target_id)
+        .bind(&alternate_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let state = State(Arc::new(AppState {
+            database: Some(pool.clone()),
+        }));
+        let response = graph_path(
+            state.clone(),
+            axum::extract::Query(GraphPathQuery {
+                release_id: release_id.clone(),
+                source_id: source_id.clone(),
+                target_id: target_id.clone(),
+                max_depth: Some(2),
+                max_nodes: Some(10),
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["found"], true);
+        assert_eq!(payload["depth"], 2);
+        assert_eq!(payload["path"].as_array().unwrap().len(), 3);
+        assert_eq!(payload["path"][0]["id"], source_id);
+        assert_eq!(payload["path"][1]["id"], middle_id);
+        assert_eq!(payload["path"][2]["id"], target_id);
+        assert_eq!(payload["edges"].as_array().unwrap().len(), 2);
+        assert_eq!(payload["edges"][0]["source_id"], source_id);
+        assert_eq!(payload["edges"][0]["target_id"], middle_id);
+        assert_eq!(payload["edges"][1]["source_id"], middle_id);
+        assert_eq!(payload["edges"][1]["target_id"], target_id);
+        assert_eq!(payload["edges"][1]["relationship_type"], "broader_than");
+
+        let too_shallow = graph_path(
+            state.clone(),
+            axum::extract::Query(GraphPathQuery {
+                release_id: release_id.clone(),
+                source_id: source_id.clone(),
+                target_id: target_id.clone(),
+                max_depth: Some(1),
+                max_nodes: Some(10),
+            }),
+        )
+        .await
+        .into_response();
+        let body = to_bytes(too_shallow.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["found"], false);
+        assert_eq!(payload["path"], serde_json::json!([]));
+        assert_eq!(payload["edges"], serde_json::json!([]));
+        assert!(payload["depth"].is_null());
+
+        let disconnected = graph_path(
+            state.clone(),
+            axum::extract::Query(GraphPathQuery {
+                release_id: release_id.clone(),
+                source_id: source_id.clone(),
+                target_id: isolated_id.clone(),
+                max_depth: None,
+                max_nodes: None,
+            }),
+        )
+        .await
+        .into_response();
+        let body = to_bytes(disconnected.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["found"], false);
+
+        let limited = graph_path(
+            state.clone(),
+            axum::extract::Query(GraphPathQuery {
+                release_id: release_id.clone(),
+                source_id: source_id.clone(),
+                target_id: target_id.clone(),
+                max_depth: None,
+                max_nodes: Some(1),
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(limited.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+        let same_node = graph_path(
+            state.clone(),
+            axum::extract::Query(GraphPathQuery {
+                release_id: release_id.clone(),
+                source_id: source_id.clone(),
+                target_id: source_id.clone(),
+                max_depth: None,
+                max_nodes: None,
+            }),
+        )
+        .await
+        .into_response();
+        let body = to_bytes(same_node.into_body(), 4096).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["found"], true);
+        assert_eq!(payload["depth"], 0);
+        assert_eq!(payload["path"].as_array().unwrap().len(), 1);
+        assert_eq!(payload["edges"], serde_json::json!([]));
+
+        let missing_release = graph_path(
+            state.clone(),
+            axum::extract::Query(GraphPathQuery {
+                release_id: format!("missing-{unique}"),
+                source_id: source_id.clone(),
+                target_id: target_id.clone(),
+                max_depth: None,
+                max_nodes: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(missing_release.status(), StatusCode::NOT_FOUND);
+        let missing_classification = graph_path(
+            state,
+            axum::extract::Query(GraphPathQuery {
+                release_id: release_id.clone(),
+                source_id: format!("missing-{unique}"),
+                target_id: target_id.clone(),
+                max_depth: None,
+                max_nodes: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(missing_classification.status(), StatusCode::NOT_FOUND);
+
+        sqlx::query("DELETE FROM classification_relationships WHERE release_id = $1")
+            .bind(&release_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM classification_versions WHERE release_id = $1")
+            .bind(&release_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM classification_concepts WHERE id = ANY($1)")
+            .bind(vec![
+                source_id,
+                alternate_id,
+                middle_id,
+                target_id,
+                isolated_id,
+            ])
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM taxonomy_releases WHERE id = $1")
+            .bind(&release_id)
+            .execute(&pool)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
