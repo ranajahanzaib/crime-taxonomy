@@ -7,11 +7,125 @@ info:
     classification lookup/search, persisted history, global taxonomy changes,
     release pair and persisted classification comparisons,
     hierarchy, mapping evidence, crosswalk mappings and matrices, coverage, mapping reviews,
-    bounded graph traversal, persisted graph layouts, paginated graph data, and graph statistics. Classification namespaces
+    bounded graph traversal, persisted graph layouts, paginated graph data, graph statistics, and exports. Classification namespaces
     remain distinct; observed associations do not imply semantic equivalence.
 servers:
   - url: http://localhost:8080
 paths:
+  /api/v1/exports/{dataset}:
+    get:
+      operationId: exportTaxonomyData
+      summary: Export filtered persisted taxonomy data
+      description: >-
+        Classifications support CSV. Crosswalk, observations, and evidence
+        support CSV and JSON. Graph supports JSON, GraphML, SVG, and PNG.
+        Filters must apply to the selected dataset. Graph visuals use a
+        deterministic circular layout at 2400 pixels square. CSV starts with a
+        manifest record followed by data records. JSON and graph formats embed
+        the manifest. Exports exceeding 10000 rows, 2000 graph nodes, or 20000
+        graph edges return 413 without partial data. At most two exports run
+        concurrently. Graph nodes use the latest retrieved version per
+        classification when no release is selected.
+      parameters:
+        - name: dataset
+          in: path
+          required: true
+          schema: { type: string, enum: [classifications, crosswalk, graph, observations, evidence] }
+        - name: format
+          in: query
+          schema: { type: string, enum: [csv, json, graphml, svg, png] }
+        - name: system_id
+          in: query
+          description: Classifications and graph.
+          schema: { type: string }
+        - name: release_id
+          in: query
+          description: Classifications and graph use the classification release. Observations use the source snapshot release.
+          schema: { type: string }
+        - name: q
+          in: query
+          description: Classification code, label, or search query.
+          schema: { type: string }
+        - name: source_system_id
+          in: query
+          description: Crosswalk, observations, and evidence.
+          schema: { type: string }
+        - name: target_system_id
+          in: query
+          description: Crosswalk, observations, and evidence.
+          schema: { type: string }
+        - name: relationship_type
+          in: query
+          description: Crosswalk and evidence.
+          schema: { type: string, enum: [exact_match, close_match, related_match, observed_mapping, possible_mapping] }
+        - name: lifecycle
+          in: query
+          description: Crosswalk and evidence.
+          schema: { type: string, enum: [candidate, reviewed, accepted, rejected] }
+        - name: evidence_type
+          in: query
+          description: Evidence.
+          schema: { type: string, enum: [official_definition, official_crosswalk, observed_records, expert_review, conflicting_definition] }
+        - name: from_year
+          in: query
+          description: Inclusive lower year for observations.
+          schema: { type: integer }
+        - name: to_year
+          in: query
+          description: Inclusive upper year for observations.
+          schema: { type: integer }
+      responses:
+        '200':
+          description: A complete filtered export with provenance.
+          headers:
+            Content-Disposition:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExportJson' }
+            text/csv:
+              schema: { type: string }
+            application/graphml+xml:
+              schema: { type: string }
+            image/svg+xml:
+              schema: { type: string }
+            image/png:
+              schema: { type: string, format: binary }
+        '400':
+          description: Unsupported format, filter, or invalid filter value.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: Dataset, system, or release was not found.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '413':
+          description: The complete export exceeds a size limit.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          description: Both export slots are in use.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: Database query or export encoding failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: Database is not configured.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '504':
+          description: The configured request timeout was exceeded.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /api/v1/compare:
     get:
       operationId: compareClassifications
@@ -1540,6 +1654,124 @@ paths:
                 $ref: '#/components/schemas/Error'
 components:
   schemas:
+    ExportFilters:
+      type: object
+      required: [format, system_id, release_id, q, source_system_id, target_system_id, relationship_type, lifecycle, evidence_type, from_year, to_year]
+      properties:
+        format: { type: [string, 'null'] }
+        system_id: { type: [string, 'null'] }
+        release_id: { type: [string, 'null'] }
+        q: { type: [string, 'null'] }
+        source_system_id: { type: [string, 'null'] }
+        target_system_id: { type: [string, 'null'] }
+        relationship_type: { type: [string, 'null'] }
+        lifecycle: { type: [string, 'null'] }
+        evidence_type: { type: [string, 'null'] }
+        from_year: { type: [integer, 'null'] }
+        to_year: { type: [integer, 'null'] }
+    ExportRelease:
+      allOf:
+        - { $ref: '#/components/schemas/TaxonomyRelease' }
+        - type: object
+          required: [system_id]
+          properties:
+            system_id: { type: string }
+    ExportSnapshot:
+      type: object
+      required: [id, source_id, source_title, source_url, sha256, byte_count, retrieved_at, release]
+      properties:
+        id: { type: integer, format: int64 }
+        source_id: { type: string }
+        source_title: { type: string }
+        source_url: { type: string, format: uri }
+        sha256: { type: string }
+        byte_count: { type: integer, format: int64 }
+        retrieved_at: { type: string, format: date-time }
+        release: { $ref: '#/components/schemas/ExportRelease' }
+    ExportManifest:
+      type: object
+      required: [dataset, filters, releases, source_snapshots, relationship_semantics, evidence_strength, visual_layout]
+      properties:
+        dataset: { type: string, enum: [classifications, crosswalk, graph, observations, evidence] }
+        filters: { $ref: '#/components/schemas/ExportFilters' }
+        releases:
+          type: array
+          items: { $ref: '#/components/schemas/ExportRelease' }
+        source_snapshots:
+          type: array
+          items: { $ref: '#/components/schemas/ExportSnapshot' }
+        relationship_semantics: { type: string }
+        evidence_strength: { type: string }
+        visual_layout: { type: [string, 'null'] }
+    ExportMapping:
+      allOf:
+        - { $ref: '#/components/schemas/ClassificationMappingItem' }
+        - type: object
+          required: [evidence_types, evidence_count, source_snapshot_ids]
+          properties:
+            evidence_types:
+              type: array
+              items: { type: string }
+            evidence_count: { type: integer, minimum: 0 }
+            source_snapshot_ids:
+              type: array
+              items: { type: integer, format: int64 }
+    ExportObservation:
+      type: object
+      required: [source_concept_id, source_system_id, source_code, target_concept_id, target_system_id, target_code, year, record_count, source_snapshot_id]
+      properties:
+        source_concept_id: { type: string }
+        source_system_id: { type: string }
+        source_code: { type: string }
+        target_concept_id: { type: string }
+        target_system_id: { type: string }
+        target_code: { type: string }
+        year: { type: integer }
+        record_count: { type: integer, format: int64, minimum: 0 }
+        source_snapshot_id: { type: integer, format: int64 }
+    ExportGraphEdge:
+      type: object
+      required: [source_id, target_id, relationship_type, kind, release_id, lifecycle]
+      properties:
+        source_id: { type: string }
+        target_id: { type: string }
+        relationship_type: { type: string }
+        kind: { type: string, enum: [hierarchy, temporal, mapping] }
+        release_id: { type: [string, 'null'] }
+        lifecycle: { type: [string, 'null'] }
+        mapping_id: { type: integer, format: int64 }
+        evidence_types:
+          type: array
+          items: { type: string }
+        source_snapshot_ids:
+          type: array
+          items: { type: integer, format: int64 }
+    ExportJson:
+      type: object
+      required: [manifest, data]
+      properties:
+        manifest: { $ref: '#/components/schemas/ExportManifest' }
+        data:
+          oneOf:
+            - type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  items:
+                    anyOf:
+                      - { $ref: '#/components/schemas/ExportMapping' }
+                      - { $ref: '#/components/schemas/ExportObservation' }
+                      - { $ref: '#/components/schemas/ClassificationEvidenceItem' }
+            - type: object
+              required: [nodes, edges]
+              properties:
+                nodes:
+                  type: array
+                  items: { $ref: '#/components/schemas/GraphNode' }
+                edges:
+                  type: array
+                  items: { $ref: '#/components/schemas/ExportGraphEdge' }
     Health:
       type: object
       required: [status, service, version]
