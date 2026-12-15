@@ -6,7 +6,7 @@ info:
     Current Axum API surface for health, metadata, systems, sources,
     classification lookup/search, persisted history, global taxonomy changes,
     release pair and persisted classification comparisons,
-    hierarchy, mapping evidence, crosswalk mappings, coverage, mapping reviews,
+    hierarchy, mapping evidence, crosswalk mappings and matrices, coverage, mapping reviews,
     bounded graph traversal, paginated graph data, and graph statistics. Classification namespaces
     remain distinct; observed associations do not imply semantic equivalence.
 servers:
@@ -1110,6 +1110,54 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+  /api/v1/crosswalk/matrix:
+    get:
+      operationId: getCrosswalkMatrix
+      summary: List sparse crosswalk matrix cells
+      description: Returns ordered concept pairs with persisted mappings or observations. Mapping lifecycle counts and observed record frequencies remain separate; empty pairs are not inferred.
+      parameters:
+        - name: source_system_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: target_system_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: A bounded page of sparse matrix cells; empty for a valid pair with no recorded data.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrosswalkMatrixPage' }
+        '400':
+          description: Source and target systems must differ.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: A requested system was not found.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /api/v1/crosswalk/ambiguities:
     get:
       operationId: listCrosswalkAmbiguities
@@ -2015,6 +2063,35 @@ components:
         items:
           type: array
           items: { $ref: '#/components/schemas/CrosswalkFlowItem' }
+        limit: { type: integer }
+        offset: { type: integer }
+        has_more: { type: boolean }
+        next_offset: { type: [integer, 'null'] }
+        semantics: { type: string }
+    CrosswalkMatrixCell:
+      type: object
+      required: [source_concept_id, source_code, target_concept_id, target_code, mapping_count, candidate_mapping_count, reviewed_mapping_count, accepted_mapping_count, rejected_mapping_count, observed_record_count, observed_year_count]
+      properties:
+        source_concept_id: { type: string }
+        source_code: { type: string }
+        target_concept_id: { type: string }
+        target_code: { type: string }
+        mapping_count: { type: integer, minimum: 0 }
+        candidate_mapping_count: { type: integer, minimum: 0 }
+        reviewed_mapping_count: { type: integer, minimum: 0 }
+        accepted_mapping_count: { type: integer, minimum: 0 }
+        rejected_mapping_count: { type: integer, minimum: 0 }
+        observed_record_count: { type: integer, minimum: 0 }
+        observed_year_count: { type: integer, minimum: 0 }
+    CrosswalkMatrixPage:
+      type: object
+      required: [source_system_id, target_system_id, items, limit, offset, has_more, next_offset, semantics]
+      properties:
+        source_system_id: { type: string }
+        target_system_id: { type: string }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/CrosswalkMatrixCell' }
         limit: { type: integer }
         offset: { type: integer }
         has_more: { type: boolean }

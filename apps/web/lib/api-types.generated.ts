@@ -523,6 +523,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/crosswalk/matrix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List sparse crosswalk matrix cells
+         * @description Returns ordered concept pairs with persisted mappings or observations. Mapping lifecycle counts and observed record frequencies remain separate; empty pairs are not inferred.
+         */
+        get: operations["getCrosswalkMatrix"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/crosswalk/ambiguities": {
         parameters: {
             query?: never;
@@ -1149,6 +1169,29 @@ export interface components {
             source_release_id: string | null;
             target_release_id: string | null;
             items: components["schemas"]["CrosswalkFlowItem"][];
+            limit: number;
+            offset: number;
+            has_more: boolean;
+            next_offset: number | null;
+            semantics: string;
+        };
+        CrosswalkMatrixCell: {
+            source_concept_id: string;
+            source_code: string;
+            target_concept_id: string;
+            target_code: string;
+            mapping_count: number;
+            candidate_mapping_count: number;
+            reviewed_mapping_count: number;
+            accepted_mapping_count: number;
+            rejected_mapping_count: number;
+            observed_record_count: number;
+            observed_year_count: number;
+        };
+        CrosswalkMatrixPage: {
+            source_system_id: string;
+            target_system_id: string;
+            items: components["schemas"]["CrosswalkMatrixCell"][];
             limit: number;
             offset: number;
             has_more: boolean;
@@ -2533,6 +2576,67 @@ export interface operations {
                 };
             };
             /** @description A requested system or release was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getCrosswalkMatrix: {
+        parameters: {
+            query: {
+                source_system_id: string;
+                target_system_id: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A bounded page of sparse matrix cells; empty for a valid pair with no recorded data. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrosswalkMatrixPage"];
+                };
+            };
+            /** @description Source and target systems must differ. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A requested system was not found. */
             404: {
                 headers: {
                     [name: string]: unknown;
