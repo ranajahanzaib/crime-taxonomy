@@ -586,6 +586,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/graph/path": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find a bounded hierarchy path within one release
+         * @description Returns the shortest path found using persisted hierarchy relationships in a single release. Stored edge direction is preserved, while either endpoint may be traversed. Crosswalk and temporal edges are excluded; a path does not imply equivalence. Traversal returns an error rather than a partial path when its node or edge scan bounds are exceeded.
+         */
+        get: operations["findGraphPath"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/graph/statistics": {
         parameters: {
             query?: never;
@@ -1010,6 +1030,19 @@ export interface components {
             has_more: boolean;
             /** @description Offset to request for the next page, or null when this is the last page. */
             next_offset: number | null;
+            semantics: string;
+        };
+        GraphPathResponse: {
+            system_id: string;
+            release_id: string;
+            source_id: string;
+            target_id: string;
+            found: boolean;
+            path: components["schemas"]["GraphNode"][];
+            edges: components["schemas"]["GraphEdge"][];
+            depth: number | null;
+            max_depth: number;
+            max_nodes: number;
             semantics: string;
         };
         GraphStatisticsResponse: {
@@ -2640,6 +2673,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GraphPage"];
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    findGraphPath: {
+        parameters: {
+            query: {
+                release_id: string;
+                source_id: string;
+                target_id: string;
+                /** @description Clamped to 1 through 8; defaults to 4. */
+                max_depth?: number;
+                /** @description Clamped to 1 through 500; defaults to 100. Edge scans are capped at 25 times this value per traversal layer. */
+                max_nodes?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Shortest path found, or found=false with empty path arrays. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphPathResponse"];
+                };
+            };
+            /** @description Release or endpoint classification was not found in the release. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Traversal exceeded its configured node or edge scan bound. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description Database query failed. */

@@ -7,7 +7,7 @@ info:
     classification lookup/search, persisted history, global taxonomy changes,
     release pair comparisons,
     hierarchy, mapping evidence, crosswalk mappings, coverage, mapping reviews,
-    paginated graph data, and graph statistics. Classification namespaces
+    bounded graph traversal, paginated graph data, and graph statistics. Classification namespaces
     remain distinct; observed associations do not imply semantic equivalence.
 servers:
   - url: http://localhost:8080
@@ -1276,6 +1276,63 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+  /api/v1/graph/path:
+    get:
+      operationId: findGraphPath
+      summary: Find a bounded hierarchy path within one release
+      description: >-
+        Returns the shortest path found using persisted hierarchy relationships
+        in a single release. Stored edge direction is preserved, while either
+        endpoint may be traversed. Crosswalk and temporal edges are excluded;
+        a path does not imply equivalence. Traversal returns an error rather
+        than a partial path when its node or edge scan bounds are exceeded.
+      parameters:
+        - name: release_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: source_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: target_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: max_depth
+          in: query
+          description: Clamped to 1 through 8; defaults to 4.
+          schema: { type: integer, minimum: 1, maximum: 8, default: 4 }
+        - name: max_nodes
+          in: query
+          description: Clamped to 1 through 500; defaults to 100. Edge scans are capped at 25 times this value per traversal layer.
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+      responses:
+        '200':
+          description: Shortest path found, or found=false with empty path arrays.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GraphPathResponse' }
+        '404':
+          description: Release or endpoint classification was not found in the release.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '413':
+          description: Traversal exceeded its configured node or edge scan bound.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /api/v1/graph/statistics:
     get:
       operationId: getGraphStatistics
@@ -1796,6 +1853,25 @@ components:
         next_offset:
           type: [integer, 'null']
           description: Offset to request for the next page, or null when this is the last page.
+        semantics: { type: string }
+    GraphPathResponse:
+      type: object
+      required: [system_id, release_id, source_id, target_id, found, path, edges, depth, max_depth, max_nodes, semantics]
+      properties:
+        system_id: { type: string }
+        release_id: { type: string }
+        source_id: { type: string }
+        target_id: { type: string }
+        found: { type: boolean }
+        path:
+          type: array
+          items: { $ref: '#/components/schemas/GraphNode' }
+        edges:
+          type: array
+          items: { $ref: '#/components/schemas/GraphEdge' }
+        depth: { type: [integer, 'null'], minimum: 0 }
+        max_depth: { type: integer }
+        max_nodes: { type: integer }
         semantics: { type: string }
     GraphStatisticsResponse:
       type: object
