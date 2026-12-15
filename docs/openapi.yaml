@@ -7,7 +7,7 @@ info:
     classification lookup/search, persisted history, global taxonomy changes,
     release pair and persisted classification comparisons,
     hierarchy, mapping evidence, crosswalk mappings and matrices, coverage, mapping reviews,
-    bounded graph traversal, paginated graph data, and graph statistics. Classification namespaces
+    bounded graph traversal, persisted graph layouts, paginated graph data, and graph statistics. Classification namespaces
     remain distinct; observed associations do not imply semantic equivalence.
 servers:
   - url: http://localhost:8080
@@ -1411,6 +1411,53 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+  /api/v1/graph/layout:
+    get:
+      operationId: getGraphLayouts
+      summary: List persisted layouts for a release
+      description: Returns stored coordinates without calculating or modifying a layout.
+      parameters:
+        - name: release_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: layout_name
+          in: query
+          required: false
+          schema: { type: string }
+        - name: layout_version
+          in: query
+          required: false
+          schema: { type: string }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: A bounded page of persisted layouts; empty when no layout matches.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GraphLayoutsPage' }
+        '404':
+          description: The requested release was not found.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /api/v1/graph/statistics:
     get:
       operationId: getGraphStatistics
@@ -1954,6 +2001,31 @@ components:
         next_offset:
           type: [integer, 'null']
           description: Offset to request for the next page, or null when this is the last page.
+        semantics: { type: string }
+    GraphLayoutItem:
+      type: object
+      required: [id, release_id, layout_name, layout_version, coordinates, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        release_id: { type: string }
+        layout_name: { type: string }
+        layout_version: { type: string }
+        coordinates: {}
+        created_at: { type: string, format: date-time }
+    GraphLayoutsPage:
+      type: object
+      required: [release_id, layout_name, layout_version, items, limit, offset, has_more, next_offset, semantics]
+      properties:
+        release_id: { type: string }
+        layout_name: { type: [string, 'null'] }
+        layout_version: { type: [string, 'null'] }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/GraphLayoutItem' }
+        limit: { type: integer }
+        offset: { type: integer }
+        has_more: { type: boolean }
+        next_offset: { type: [integer, 'null'] }
         semantics: { type: string }
     GraphPathResponse:
       type: object
