@@ -1,3 +1,5 @@
+mod exports;
+
 use axum::http::{HeaderValue, Method, header::CONTENT_TYPE};
 use axum::{
     Json, Router,
@@ -17,12 +19,57 @@ use std::{
     env,
     net::SocketAddr,
     sync::Arc,
+    time::Duration,
 };
 use tower_http::{compression::CompressionLayer, cors::CorsLayer, trace::TraceLayer};
 
 #[derive(Clone)]
 struct AppState {
     database: Option<PgPool>,
+}
+
+async fn request_policy(
+    State(timeout): State<Duration>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let cacheable = request.method() == Method::GET
+        && !request.uri().path().starts_with("/api/v1/exports/")
+        && !matches!(request.uri().path(), "/api/v1/health" | "/api/v1/ready");
+    let mut response = match tokio::time::timeout(timeout, next.run(request)).await {
+        Ok(response) => response,
+        Err(_) => (
+            StatusCode::GATEWAY_TIMEOUT,
+            Json(serde_json::json!({"error":"request_timeout"})),
+        )
+            .into_response(),
+    };
+    if response.status() == StatusCode::BAD_REQUEST
+        && !response
+            .headers()
+            .get(axum::http::header::CONTENT_TYPE)
+            .is_some_and(|value| value.as_bytes().starts_with(b"application/json"))
+    {
+        response = (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error":"invalid_request"})),
+        )
+            .into_response();
+    }
+    if !response
+        .headers()
+        .contains_key(axum::http::header::CACHE_CONTROL)
+    {
+        let value = if cacheable && response.status().is_success() {
+            HeaderValue::from_static("private, max-age=30")
+        } else {
+            HeaderValue::from_static("no-store")
+        };
+        response
+            .headers_mut()
+            .insert(axum::http::header::CACHE_CONTROL, value);
+    }
+    response
 }
 
 #[derive(Serialize)]
@@ -4340,6 +4387,11 @@ async fn main() {
         .allow_origin(allowed_origin)
         .allow_methods([Method::GET])
         .allow_headers([CONTENT_TYPE]);
+    let request_timeout = env::var("API_REQUEST_TIMEOUT_SECS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(30)
+        .clamp(1, 300);
     let app = Router::new()
         .route("/api/openapi.yaml", get(openapi))
         .route("/api/v1/health", get(health))
@@ -4348,6 +4400,7 @@ async fn main() {
         .route("/api/v1/changes", get(taxonomy_changes))
         .route("/api/v1/releases/compare", get(release_comparison))
         .route("/api/v1/compare", get(classification_comparison))
+        .route("/api/v1/exports/{dataset}", get(exports::export))
         .route("/api/v1/systems", get(systems))
         .route("/api/v1/systems/{id}/releases", get(system_releases))
         .route("/api/v1/sources", get(sources))
@@ -4409,6 +4462,10 @@ async fn main() {
         .route("/api/v1/graph/path", get(graph_path))
         .route("/api/v1/taxonomy/tree", get(taxonomy_tree))
         .with_state(state)
+        .layer(axum::middleware::from_fn_with_state(
+            Duration::from_secs(request_timeout),
+            request_policy,
+        ))
         .layer(CompressionLayer::new())
         .layer(cors)
         .layer(TraceLayer::new_for_http());
@@ -4443,6 +4500,48 @@ mod tests {
     use petgraph::{algo::is_cyclic_directed, graph::DiGraph};
     use sqlx::PgPool;
     use std::{env, sync::Arc};
+
+    #[tokio::test]
+    async fn request_policy_controls_caching_and_timeouts() {
+        use axum::{
+            Router,
+            body::Body,
+            http::{Request, header::CACHE_CONTROL},
+            routing::get,
+        };
+        use std::time::Duration;
+        use tower::ServiceExt;
+
+        let app = Router::new()
+            .route("/api/v1/read", get(|| async { "ok" }))
+            .route("/api/v1/health", get(|| async { "ok" }))
+            .route(
+                "/api/v1/slow",
+                get(|| async {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    "late"
+                }),
+            )
+            .layer(axum::middleware::from_fn_with_state(
+                Duration::from_millis(10),
+                super::request_policy,
+            ));
+        for (path, cache) in [
+            ("/api/v1/read", "private, max-age=30"),
+            ("/api/v1/health", "no-store"),
+            ("/api/v1/slow", "no-store"),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.headers()[CACHE_CONTROL], cache);
+            if path == "/api/v1/slow" {
+                assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+            }
+        }
+    }
 
     #[tokio::test]
     #[ignore = "requires the migrated PostgreSQL service"]

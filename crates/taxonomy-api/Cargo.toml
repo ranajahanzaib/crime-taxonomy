@@ -10,8 +10,13 @@ petgraph = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.9", features = ["runtime-tokio", "postgres", "tls-rustls-ring-native-roots"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time", "sync"] }
 tower-http = { version = "0.7", features = ["cors", "trace", "compression-gzip"] }
 taxonomy-core = { path = "../taxonomy-core" }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+png = "0.18.1"
+csv = "1.4.0"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

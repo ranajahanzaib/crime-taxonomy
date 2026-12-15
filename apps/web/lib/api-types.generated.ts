@@ -4,6 +4,26 @@
  */
 
 export interface paths {
+    "/api/v1/exports/{dataset}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export filtered persisted taxonomy data
+         * @description Classifications support CSV. Crosswalk, observations, and evidence support CSV and JSON. Graph supports JSON, GraphML, SVG, and PNG. Filters must apply to the selected dataset. Graph visuals use a deterministic circular layout at 2400 pixels square. CSV starts with a manifest record followed by data records. JSON and graph formats embed the manifest. Exports exceeding 10000 rows, 2000 graph nodes, or 20000 graph edges return 413 without partial data. At most two exports run concurrently. Graph nodes use the latest retrieved version per classification when no release is selected.
+         */
+        get: operations["exportTaxonomyData"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/compare": {
         parameters: {
             query?: never;
@@ -707,6 +727,86 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ExportFilters: {
+            format: string | null;
+            system_id: string | null;
+            release_id: string | null;
+            q: string | null;
+            source_system_id: string | null;
+            target_system_id: string | null;
+            relationship_type: string | null;
+            lifecycle: string | null;
+            evidence_type: string | null;
+            from_year: number | null;
+            to_year: number | null;
+        };
+        ExportRelease: components["schemas"]["TaxonomyRelease"] & {
+            system_id: string;
+        };
+        ExportSnapshot: {
+            /** Format: int64 */
+            id: number;
+            source_id: string;
+            source_title: string;
+            /** Format: uri */
+            source_url: string;
+            sha256: string;
+            /** Format: int64 */
+            byte_count: number;
+            /** Format: date-time */
+            retrieved_at: string;
+            release: components["schemas"]["ExportRelease"];
+        };
+        ExportManifest: {
+            /** @enum {string} */
+            dataset: "classifications" | "crosswalk" | "graph" | "observations" | "evidence";
+            filters: components["schemas"]["ExportFilters"];
+            releases: components["schemas"]["ExportRelease"][];
+            source_snapshots: components["schemas"]["ExportSnapshot"][];
+            relationship_semantics: string;
+            evidence_strength: string;
+            visual_layout: string | null;
+        };
+        ExportMapping: components["schemas"]["ClassificationMappingItem"] & {
+            evidence_types: string[];
+            evidence_count: number;
+            source_snapshot_ids: number[];
+        };
+        ExportObservation: {
+            source_concept_id: string;
+            source_system_id: string;
+            source_code: string;
+            target_concept_id: string;
+            target_system_id: string;
+            target_code: string;
+            year: number;
+            /** Format: int64 */
+            record_count: number;
+            /** Format: int64 */
+            source_snapshot_id: number;
+        };
+        ExportGraphEdge: {
+            source_id: string;
+            target_id: string;
+            relationship_type: string;
+            /** @enum {string} */
+            kind: "hierarchy" | "temporal" | "mapping";
+            release_id: string | null;
+            lifecycle: string | null;
+            /** Format: int64 */
+            mapping_id?: number;
+            evidence_types?: string[];
+            source_snapshot_ids?: number[];
+        };
+        ExportJson: {
+            manifest: components["schemas"]["ExportManifest"];
+            data: {
+                items: (components["schemas"]["ExportMapping"] | components["schemas"]["ExportObservation"] | components["schemas"]["ClassificationEvidenceItem"])[];
+            } | {
+                nodes: components["schemas"]["GraphNode"][];
+                edges: components["schemas"]["ExportGraphEdge"][];
+            };
+        };
         Health: {
             status: string;
             /** @constant */
@@ -1327,6 +1427,118 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    exportTaxonomyData: {
+        parameters: {
+            query?: {
+                format?: "csv" | "json" | "graphml" | "svg" | "png";
+                /** @description Classifications and graph. */
+                system_id?: string;
+                /** @description Classifications and graph use the classification release. Observations use the source snapshot release. */
+                release_id?: string;
+                /** @description Classification code, label, or search query. */
+                q?: string;
+                /** @description Crosswalk, observations, and evidence. */
+                source_system_id?: string;
+                /** @description Crosswalk, observations, and evidence. */
+                target_system_id?: string;
+                /** @description Crosswalk and evidence. */
+                relationship_type?: "exact_match" | "close_match" | "related_match" | "observed_mapping" | "possible_mapping";
+                /** @description Crosswalk and evidence. */
+                lifecycle?: "candidate" | "reviewed" | "accepted" | "rejected";
+                /** @description Evidence. */
+                evidence_type?: "official_definition" | "official_crosswalk" | "observed_records" | "expert_review" | "conflicting_definition";
+                /** @description Inclusive lower year for observations. */
+                from_year?: number;
+                /** @description Inclusive upper year for observations. */
+                to_year?: number;
+            };
+            header?: never;
+            path: {
+                dataset: "classifications" | "crosswalk" | "graph" | "observations" | "evidence";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A complete filtered export with provenance. */
+            200: {
+                headers: {
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportJson"];
+                    "text/csv": string;
+                    "application/graphml+xml": string;
+                    "image/svg+xml": string;
+                    "image/png": string;
+                };
+            };
+            /** @description Unsupported format, filter, or invalid filter value. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Dataset, system, or release was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The complete export exceeds a size limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Both export slots are in use. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database query or export encoding failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The configured request timeout was exceeded. */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     compareClassifications: {
         parameters: {
             query: {
