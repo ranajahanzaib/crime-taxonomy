@@ -1458,6 +1458,57 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+  /api/v1/graph/neighborhood:
+    get:
+      operationId: getGraphNeighborhood
+      summary: Traverse a bounded release hierarchy around a classification
+      description: >-
+        Returns the root and nodes reachable in either direction through stored
+        hierarchy edges in the selected release. Distances are shortest hop
+        counts. Returned edges preserve stored direction and exclude mappings
+        and temporal relationships. The scan limit is 25 times max_nodes per
+        layer and for the returned edges; exceeding a bound returns 413.
+      parameters:
+        - name: release_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: classification_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: max_depth
+          in: query
+          schema: { type: integer, minimum: 0, maximum: 8, default: 2 }
+        - name: max_nodes
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+      responses:
+        '200':
+          description: The root, reachable nodes with distances, and stored hierarchy edges between them.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GraphNeighborhoodResponse' }
+        '404':
+          description: The release or classification in that release was not found.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '413':
+          description: The requested traversal exceeded a node or edge scan bound.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: Database is not configured or unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: Database query failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /api/v1/graph/statistics:
     get:
       operationId: getGraphStatistics
@@ -2001,6 +2052,29 @@ components:
         next_offset:
           type: [integer, 'null']
           description: Offset to request for the next page, or null when this is the last page.
+        semantics: { type: string }
+    GraphNeighborhoodNode:
+      allOf:
+        - { $ref: '#/components/schemas/GraphNode' }
+        - type: object
+          required: [distance]
+          properties:
+            distance: { type: integer, minimum: 0, maximum: 8 }
+    GraphNeighborhoodResponse:
+      type: object
+      required: [system_id, release_id, classification_id, max_depth, max_nodes, nodes, edges, semantics]
+      properties:
+        system_id: { type: string }
+        release_id: { type: string }
+        classification_id: { type: string }
+        max_depth: { type: integer, minimum: 0, maximum: 8 }
+        max_nodes: { type: integer, minimum: 1, maximum: 500 }
+        nodes:
+          type: array
+          items: { $ref: '#/components/schemas/GraphNeighborhoodNode' }
+        edges:
+          type: array
+          items: { $ref: '#/components/schemas/GraphEdge' }
         semantics: { type: string }
     GraphLayoutItem:
       type: object

@@ -388,6 +388,14 @@ struct GraphQuery {
 }
 
 #[derive(Deserialize)]
+struct GraphNeighborhoodQuery {
+    release_id: String,
+    classification_id: String,
+    max_depth: Option<i64>,
+    max_nodes: Option<i64>,
+}
+
+#[derive(Deserialize)]
 struct GraphLayoutQuery {
     release_id: String,
     layout_name: Option<String>,
@@ -441,6 +449,25 @@ struct GraphPage {
     offset: i64,
     has_more: bool,
     next_offset: Option<i64>,
+    semantics: &'static str,
+}
+
+#[derive(Serialize)]
+struct GraphNeighborhoodNode {
+    #[serde(flatten)]
+    node: GraphNode,
+    distance: i64,
+}
+
+#[derive(Serialize)]
+struct GraphNeighborhoodResponse {
+    system_id: String,
+    release_id: String,
+    classification_id: String,
+    max_depth: i64,
+    max_nodes: i64,
+    nodes: Vec<GraphNeighborhoodNode>,
+    edges: Vec<GraphEdge>,
     semantics: &'static str,
 }
 
@@ -3562,6 +3589,232 @@ async fn graph(
     })).into_response()
 }
 
+async fn graph_neighborhood(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<GraphNeighborhoodQuery>,
+) -> impl IntoResponse {
+    let Some(pool) = &state.database else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"database_unavailable"})),
+        )
+            .into_response();
+    };
+    let system_id = match sqlx::query_scalar::<_, String>(
+        "SELECT system_id FROM taxonomy_releases WHERE id = $1",
+    )
+    .bind(&query.release_id)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(Some(id)) => id,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({"error":"release_not_found"})),
+            )
+                .into_response();
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+    let root_exists = match sqlx::query_scalar::<_, i32>(
+        "SELECT 1 FROM classification_concepts concept \
+         JOIN classification_versions version ON version.concept_id = concept.id \
+         WHERE concept.id = $1 AND version.release_id = $2 AND concept.system_id = $3",
+    )
+    .bind(&query.classification_id)
+    .bind(&query.release_id)
+    .bind(&system_id)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(value) => value.is_some(),
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+    if !root_exists {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error":"classification_release_not_found"})),
+        )
+            .into_response();
+    }
+
+    let max_depth = query.max_depth.unwrap_or(2).clamp(0, 8);
+    let max_nodes = query.max_nodes.unwrap_or(100).clamp(1, 500);
+    let edge_limit = max_nodes * 25;
+    let mut distances = HashMap::from([(query.classification_id.clone(), 0_i64)]);
+    let mut frontier = vec![query.classification_id.clone()];
+    for depth in 1..=max_depth {
+        if frontier.is_empty() {
+            break;
+        }
+        let rows = match sqlx::query(
+            "SELECT r.source_concept_id, r.target_concept_id \
+             FROM classification_relationships r \
+             JOIN classification_concepts s ON s.id = r.source_concept_id \
+             JOIN classification_concepts t ON t.id = r.target_concept_id \
+             JOIN classification_versions sv ON sv.concept_id = s.id AND sv.release_id = r.release_id \
+             JOIN classification_versions tv ON tv.concept_id = t.id AND tv.release_id = r.release_id \
+             WHERE r.release_id = $1 AND s.system_id = $3 AND t.system_id = $3 \
+               AND r.relationship_type IN ('belongs_to', 'broader_than', 'narrower_than') \
+               AND (r.source_concept_id = ANY($2) OR r.target_concept_id = ANY($2)) \
+             ORDER BY r.source_concept_id, r.target_concept_id, r.relationship_type LIMIT $4",
+        )
+        .bind(&query.release_id)
+        .bind(&frontier)
+        .bind(&system_id)
+        .bind(edge_limit + 1)
+        .fetch_all(pool)
+        .await
+        {
+            Ok(rows) => rows,
+            Err(_) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({"error":"database_query_failed"})),
+                )
+                    .into_response();
+            }
+        };
+        if rows.len() as i64 > edge_limit {
+            return (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                Json(serde_json::json!({"error":"graph_traversal_limit_exceeded"})),
+            )
+                .into_response();
+        }
+        let mut next_frontier = Vec::new();
+        for row in rows {
+            for id in [
+                row.get::<String, _>("source_concept_id"),
+                row.get::<String, _>("target_concept_id"),
+            ] {
+                if distances.contains_key(&id) {
+                    continue;
+                }
+                if distances.len() as i64 >= max_nodes {
+                    return (
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        Json(serde_json::json!({"error":"graph_traversal_limit_exceeded"})),
+                    )
+                        .into_response();
+                }
+                distances.insert(id.clone(), depth);
+                next_frontier.push(id);
+            }
+        }
+        frontier = next_frontier;
+    }
+    let mut ids: Vec<_> = distances.keys().cloned().collect();
+    ids.sort();
+    let rows = match sqlx::query(
+        "SELECT c.id, c.system_id, c.external_code, v.release_id, v.label, v.description, v.active \
+         FROM classification_concepts c \
+         JOIN classification_versions v ON v.concept_id = c.id \
+         WHERE c.id = ANY($1) AND v.release_id = $2 AND c.system_id = $3",
+    )
+    .bind(&ids)
+    .bind(&query.release_id)
+    .bind(&system_id)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+    let mut nodes: Vec<_> = rows
+        .into_iter()
+        .map(|row| {
+            let id: String = row.get("id");
+            GraphNeighborhoodNode {
+                distance: distances[&id],
+                node: GraphNode {
+                    id,
+                    system_id: row.get("system_id"),
+                    release_id: row.get("release_id"),
+                    code: row.get("external_code"),
+                    label: row.get("label"),
+                    description: row.get("description"),
+                    active: row.get("active"),
+                },
+            }
+        })
+        .collect();
+    nodes.sort_by(|a, b| (a.distance, &a.node.id).cmp(&(b.distance, &b.node.id)));
+    let rows = match sqlx::query(
+        "SELECT source_concept_id, target_concept_id, relationship_type, release_id \
+         FROM classification_relationships \
+         WHERE release_id = $1 AND source_concept_id = ANY($2) AND target_concept_id = ANY($2) \
+           AND relationship_type IN ('belongs_to', 'broader_than', 'narrower_than') \
+         ORDER BY source_concept_id, target_concept_id, relationship_type LIMIT $3",
+    )
+    .bind(&query.release_id)
+    .bind(&ids)
+    .bind(edge_limit + 1)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error":"database_query_failed"})),
+            )
+                .into_response();
+        }
+    };
+    if rows.len() as i64 > edge_limit {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(serde_json::json!({"error":"graph_traversal_limit_exceeded"})),
+        )
+            .into_response();
+    }
+    let edges = rows
+        .into_iter()
+        .map(|row| GraphEdge {
+            source_id: row.get("source_concept_id"),
+            target_id: row.get("target_concept_id"),
+            relationship_type: row.get("relationship_type"),
+            kind: "hierarchy",
+            release_id: Some(row.get("release_id")),
+            lifecycle: None,
+        })
+        .collect();
+    (
+        StatusCode::OK,
+        Json(GraphNeighborhoodResponse {
+            system_id,
+            release_id: query.release_id,
+            classification_id: query.classification_id,
+            max_depth,
+            max_nodes,
+            nodes,
+            edges,
+            semantics: "Distances are shortest undirected traversals of persisted hierarchy edges in the selected release. Edges retain stored direction; mappings and temporal relationships are excluded.",
+        }),
+    )
+        .into_response()
+}
+
 async fn graph_layout(
     State(state): State<Arc<AppState>>,
     Query(query): Query<GraphLayoutQuery>,
@@ -4152,6 +4405,7 @@ async fn main() {
         .route("/api/v1/graph/statistics", get(graph_health))
         .route("/api/v1/graph", get(graph))
         .route("/api/v1/graph/layout", get(graph_layout))
+        .route("/api/v1/graph/neighborhood", get(graph_neighborhood))
         .route("/api/v1/graph/path", get(graph_path))
         .route("/api/v1/taxonomy/tree", get(taxonomy_tree))
         .with_state(state)
@@ -4175,14 +4429,15 @@ mod tests {
         AppState, ChangesQuery, ClassificationComparisonQuery, ClassificationNeighborsQuery,
         CrosswalkAmbiguitiesQuery, CrosswalkCoverageQuery, CrosswalkFlowsQuery,
         CrosswalkMappingsQuery, CrosswalkMatrixQuery, EvidenceSearchQuery, GraphLayoutQuery,
-        GraphPathQuery, HierarchyQuery, ObservationQuery, ReleaseComparisonQuery,
-        classification_ancestors, classification_comparison, classification_descendants,
-        classification_evidence, classification_hierarchy, classification_history,
-        classification_mapping_reviews, classification_mappings, classification_neighbors,
-        classification_observations, crosswalk_ambiguities, crosswalk_coverage, crosswalk_flows,
-        crosswalk_mapping, crosswalk_mapping_evidence, crosswalk_mappings, crosswalk_matrix,
-        evidence_search, graph_health, graph_layout, graph_path, page, release_comparison,
-        source_snapshots, sources, system_releases, taxonomy_changes, taxonomy_tree,
+        GraphNeighborhoodQuery, GraphPathQuery, HierarchyQuery, ObservationQuery,
+        ReleaseComparisonQuery, classification_ancestors, classification_comparison,
+        classification_descendants, classification_evidence, classification_hierarchy,
+        classification_history, classification_mapping_reviews, classification_mappings,
+        classification_neighbors, classification_observations, crosswalk_ambiguities,
+        crosswalk_coverage, crosswalk_flows, crosswalk_mapping, crosswalk_mapping_evidence,
+        crosswalk_mappings, crosswalk_matrix, evidence_search, graph_health, graph_layout,
+        graph_neighborhood, graph_path, page, release_comparison, source_snapshots, sources,
+        system_releases, taxonomy_changes, taxonomy_tree,
     };
     use axum::{body::to_bytes, extract::State, http::StatusCode, response::IntoResponse};
     use petgraph::{algo::is_cyclic_directed, graph::DiGraph};
@@ -5162,6 +5417,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn graph_neighborhood_endpoint_reports_unconfigured_database() {
+        let response = graph_neighborhood(
+            State(Arc::new(AppState { database: None })),
+            axum::extract::Query(GraphNeighborhoodQuery {
+                release_id: "release".to_owned(),
+                classification_id: "root".to_owned(),
+                max_depth: None,
+                max_nodes: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
     async fn graph_layout_endpoint_reports_unconfigured_database() {
         let response = graph_layout(
             State(Arc::new(AppState { database: None })),
@@ -5217,6 +5488,154 @@ mod tests {
         let body = to_bytes(response.into_body(), 1024).await.unwrap();
         let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(payload["error"], "database_unavailable");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the migrated PostgreSQL service"]
+    async fn graph_neighborhood_traverses_only_bounded_release_hierarchy() {
+        let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+        let pool = PgPool::connect(&database_url).await.unwrap();
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+            .to_string();
+        let release_id = format!("api-test-neighborhood-release-{unique}");
+        let other_release = format!("api-test-neighborhood-other-release-{unique}");
+        let root = format!("api-test-neighborhood-root-{unique}");
+        let child = format!("api-test-neighborhood-child-{unique}");
+        let leaf = format!("api-test-neighborhood-leaf-{unique}");
+        let isolated = format!("api-test-neighborhood-isolated-{unique}");
+        for id in [&release_id, &other_release] {
+            sqlx::query("INSERT INTO taxonomy_releases (id, system_id, label, source_url, retrieved_at) VALUES ($1, 'chicago-iucr', $1, 'https://example.invalid/release', now())")
+                .bind(id).execute(&pool).await.unwrap();
+        }
+        let mut ids = vec![root.clone(), child.clone(), leaf.clone(), isolated.clone()];
+        for id in &ids {
+            sqlx::query("INSERT INTO classification_concepts (id, system_id, external_code) VALUES ($1, 'chicago-iucr', $1)")
+                .bind(id).execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO classification_versions (concept_id, release_id, label, raw_record) VALUES ($1, $2, $1, '{}'::jsonb)")
+                .bind(id).bind(&release_id).execute(&pool).await.unwrap();
+        }
+        for id in [&root, &isolated] {
+            sqlx::query("INSERT INTO classification_versions (concept_id, release_id, label, raw_record) VALUES ($1, $2, $1, '{}'::jsonb)")
+                .bind(id).bind(&other_release).execute(&pool).await.unwrap();
+        }
+        sqlx::query("INSERT INTO classification_relationships (release_id, source_concept_id, target_concept_id, relationship_type) \
+                     VALUES ($1, $3, $2, 'belongs_to'), ($1, $3, $4, 'narrower_than'), \
+                            ($1, $2, $5, 'supersedes'), ($6, $2, $5, 'belongs_to')")
+            .bind(&release_id).bind(&root).bind(&child).bind(&leaf).bind(&isolated).bind(&other_release)
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO crosswalk_mappings (source_concept_id, target_concept_id, relationship_type, lifecycle) VALUES ($1, $2, 'possible_mapping', 'candidate')")
+            .bind(&root).bind(&isolated).execute(&pool).await.unwrap();
+
+        let state = State(Arc::new(AppState {
+            database: Some(pool.clone()),
+        }));
+        let request = |release: &str, root: &str, depth, max_nodes| {
+            graph_neighborhood(
+                state.clone(),
+                axum::extract::Query(GraphNeighborhoodQuery {
+                    release_id: release.to_owned(),
+                    classification_id: root.to_owned(),
+                    max_depth: Some(depth),
+                    max_nodes: Some(max_nodes),
+                }),
+            )
+        };
+        let response = request(&release_id, &root, 1, 10).await.into_response();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 8192).await.unwrap();
+        let first: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(first["nodes"].as_array().unwrap().len(), 2);
+        assert_eq!(first["nodes"][0]["id"], root);
+        assert_eq!(first["nodes"][0]["distance"], 0);
+        assert_eq!(first["nodes"][1]["id"], child);
+        assert_eq!(first["nodes"][1]["distance"], 1);
+        assert_eq!(first["edges"].as_array().unwrap().len(), 1);
+        assert_eq!(first["edges"][0]["source_id"], child);
+        assert_eq!(first["edges"][0]["target_id"], root);
+
+        let response = request(&release_id, &root, 2, 10).await.into_response();
+        let body = to_bytes(response.into_body(), 8192).await.unwrap();
+        let second: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(second["nodes"].as_array().unwrap().len(), 3);
+        assert_eq!(second["nodes"][2]["id"], leaf);
+        assert_eq!(second["nodes"][2]["distance"], 2);
+        assert_eq!(second["edges"].as_array().unwrap().len(), 2);
+
+        let response = request(&release_id, &isolated, 8, 10).await.into_response();
+        let body = to_bytes(response.into_body(), 8192).await.unwrap();
+        let isolated_result: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(isolated_result["nodes"].as_array().unwrap().len(), 1);
+        assert_eq!(isolated_result["edges"], serde_json::json!([]));
+        assert_eq!(
+            request(&release_id, &root, 2, 2)
+                .await
+                .into_response()
+                .status(),
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+        assert_eq!(
+            request("missing-release", &root, 1, 10)
+                .await
+                .into_response()
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            request(&release_id, "missing-root", 1, 10)
+                .await
+                .into_response()
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+
+        for n in 0..9 {
+            let id = format!("api-test-neighborhood-dense-{n}-{unique}");
+            sqlx::query("INSERT INTO classification_concepts (id, system_id, external_code) VALUES ($1, 'chicago-iucr', $1)")
+                .bind(&id).execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO classification_versions (concept_id, release_id, label, raw_record) VALUES ($1, $2, $1, '{}'::jsonb)")
+                .bind(&id).bind(&release_id).execute(&pool).await.unwrap();
+            for kind in ["belongs_to", "broader_than", "narrower_than"] {
+                sqlx::query("INSERT INTO classification_relationships (release_id, source_concept_id, target_concept_id, relationship_type) VALUES ($1, $2, $3, $4)")
+                    .bind(&release_id).bind(&root).bind(&id).bind(kind).execute(&pool).await.unwrap();
+            }
+            ids.push(id);
+        }
+        assert_eq!(
+            request(&release_id, &root, 1, 1)
+                .await
+                .into_response()
+                .status(),
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+
+        sqlx::query("DELETE FROM crosswalk_mappings WHERE source_concept_id = $1 AND target_concept_id = $2")
+            .bind(&root).bind(&isolated).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM classification_relationships WHERE release_id IN ($1, $2)")
+            .bind(&release_id)
+            .bind(&other_release)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM classification_versions WHERE release_id IN ($1, $2)")
+            .bind(&release_id)
+            .bind(&other_release)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM classification_concepts WHERE id = ANY($1)")
+            .bind(&ids)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM taxonomy_releases WHERE id IN ($1, $2)")
+            .bind(&release_id)
+            .bind(&other_release)
+            .execute(&pool)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

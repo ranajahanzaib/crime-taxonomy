@@ -663,6 +663,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/graph/neighborhood": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Traverse a bounded release hierarchy around a classification
+         * @description Returns the root and nodes reachable in either direction through stored hierarchy edges in the selected release. Distances are shortest hop counts. Returned edges preserve stored direction and exclude mappings and temporal relationships. The scan limit is 25 times max_nodes per layer and for the returned edges; exceeding a bound returns 413.
+         */
+        get: operations["getGraphNeighborhood"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/graph/statistics": {
         parameters: {
             query?: never;
@@ -1106,6 +1126,19 @@ export interface components {
             has_more: boolean;
             /** @description Offset to request for the next page, or null when this is the last page. */
             next_offset: number | null;
+            semantics: string;
+        };
+        GraphNeighborhoodNode: components["schemas"]["GraphNode"] & {
+            distance: number;
+        };
+        GraphNeighborhoodResponse: {
+            system_id: string;
+            release_id: string;
+            classification_id: string;
+            max_depth: number;
+            max_nodes: number;
+            nodes: components["schemas"]["GraphNeighborhoodNode"][];
+            edges: components["schemas"]["GraphEdge"][];
             semantics: string;
         };
         GraphLayoutItem: {
@@ -3018,6 +3051,67 @@ export interface operations {
             };
             /** @description The requested release was not found. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database query failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database is not configured or unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getGraphNeighborhood: {
+        parameters: {
+            query: {
+                release_id: string;
+                classification_id: string;
+                max_depth?: number;
+                max_nodes?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The root, reachable nodes with distances, and stored hierarchy edges between them. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphNeighborhoodResponse"];
+                };
+            };
+            /** @description The release or classification in that release was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The requested traversal exceeded a node or edge scan bound. */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
