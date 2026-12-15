@@ -4448,7 +4448,7 @@ mod tests {
             sqlx::query("INSERT INTO classification_versions (concept_id, release_id, label, description, index_code, active, raw_record) VALUES ($1, $2, $3, 'Stored description', 'IDX', true, '{\"detail\":\"stored\"}'::jsonb)")
                 .bind(concept_id).bind(release_id).bind(label).execute(&pool).await.unwrap();
         }
-        sqlx::query("INSERT INTO crosswalk_mappings (source_concept_id, target_concept_id, relationship_type, lifecycle) VALUES ($1, $2, 'observed_mapping', 'candidate'), ($2, $1, 'close_match', 'accepted'), ($1, $3, 'possible_mapping', 'reviewed')")
+        sqlx::query("INSERT INTO crosswalk_mappings (source_concept_id, target_concept_id, relationship_type, lifecycle) VALUES ($1, $2, 'observed_mapping', 'candidate'), ($2, $1, 'close_match', 'accepted'), ($2, $3, 'possible_mapping', 'reviewed')")
             .bind(&source_id).bind(&target_id).bind(&unrelated_id).execute(&pool).await.unwrap();
 
         let state = State(Arc::new(AppState {
@@ -4501,7 +4501,7 @@ mod tests {
         .into_response();
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
-        sqlx::query("DELETE FROM crosswalk_mappings WHERE (source_concept_id = $1 AND target_concept_id IN ($2, $3)) OR (source_concept_id = $2 AND target_concept_id = $1)")
+        sqlx::query("DELETE FROM crosswalk_mappings WHERE (source_concept_id = $1 AND target_concept_id = $2) OR (source_concept_id = $2 AND target_concept_id IN ($1, $3))")
             .bind(&source_id).bind(&target_id).bind(&unrelated_id).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM classification_versions WHERE concept_id IN ($1, $2, $3)")
             .bind(&source_id)
