@@ -2451,7 +2451,7 @@ fn coverage_metric(covered: i64, eligible: i64) -> CoverageMetric {
     CoverageMetric {
         covered_source_classifications: covered,
         eligible_source_classifications: eligible,
-        coverage: (eligible > 0).then(|| covered as f64 / eligible as f64),
+        coverage: (eligible > 0).then_some(covered as f64 / eligible as f64),
     }
 }
 
